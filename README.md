@@ -5,6 +5,13 @@
 An independent forward checker for DRAT and LRAT unsatisfiability proofs, in
 Rust, with no dependencies.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/refute-dark.webp">
+  <img alt="The Refute browser page after checking a proof: VERIFIED, with the formula, proof, time and memory" src="docs/media/refute-light.webp" width="100%">
+</picture>
+
+<sub>The browser checker after verifying one of its bundled examples, the published van der Waerden A217058 proof (n = 21).</sub>
+
 A SAT solver answering UNSAT is an assertion, not a proof. Refute exists to be a
 second opinion on the certificate — written separately from `drat-trim`, so that
 a soundness bug in one is not a soundness bug in both.
