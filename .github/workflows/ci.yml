@@ -60,7 +60,20 @@ jobs:
           rustup toolchain install ${{ matrix.toolchain }} --profile minimal
           rustup default ${{ matrix.toolchain }}
           rustc --version
-      - run: cargo test --workspace --no-fail-fast
+      # The output is kept so the next step can count it. pipefail (on with
+      # an explicit `shell: bash`) still fails the step when a test fails.
+      - name: cargo test
+        shell: bash
+        run: cargo test --workspace --no-fail-fast 2>&1 | tee cargo-test.log
+      # The README states how many tests there are. That number is re-derived
+      # here on every push, as the sum of every `test result:` line cargo
+      # printed, so it cannot quietly drift. One CLI test is Linux-only, so the
+      # Windows total is one lower by design.
+      - name: Test total
+        shell: bash
+        run: |
+          total=$(grep -E '^test result:' cargo-test.log | awk '{s += $4} END {print s + 0}')
+          echo "TOTAL TESTS: ${total} (${{ matrix.os }}, ${{ matrix.toolchain }})"
       # Fixtures are byte-exact evidence. If a checkout ever translates their
       # line endings, b08_crlf silently stops testing CRLF and starts testing
       # whatever the platform produced. This is the check that says so.
