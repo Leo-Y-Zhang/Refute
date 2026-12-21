@@ -1,5 +1,8 @@
 # Session handoff
 
+> **Superseded.** Milestone 4 has since been merged to `main` and the page
+> published, on 2026-08-14. Everything below describes the state before that.
+
 **State:** milestones 1, 1b, 2 and 3 are on `main` (`b858bd8`). **Milestone 4 is
 built but not merged and not published**: nine commits on
 `feat/milestone-4`, head `4530feb`, pushed, CI green on all eight jobs

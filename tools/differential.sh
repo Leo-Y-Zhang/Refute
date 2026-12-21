@@ -59,10 +59,9 @@ trap 'rm -rf "$work"' EXIT
 
 # The instances, generated here rather than committed. 8x7 is the one the
 # milestone is gated on and the one the corpus cannot afford.
-python3 - "$work" <<'PY'
+python3 - "$work" "$root/tools" <<'PY' || { echo "could not write the instances" >&2; exit 2; }
 import sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), ""))
-sys.path.insert(0, os.path.join(os.getcwd(), "tools"))
+sys.path.insert(0, sys.argv[2])
 from instances import write_cnf, pigeonhole, random_3sat
 out = sys.argv[1]
 for pigeons, holes in [(4, 3), (5, 4), (6, 5), (7, 6), (8, 7)]:
@@ -92,6 +91,8 @@ verdict_of() {
 printf '%-22s %9s %9s  %-13s %-13s  %-13s %-13s  %s\n' \
     instance drat lrat 'dt -f' refute 'dt -L' refute agree
 status=0
+compared=0
+skipped=0
 for cnf in "$work"/*.cnf; do
     name="$(basename "$cnf" .cnf)"
 
@@ -107,8 +108,10 @@ for cnf in "$work"/*.cnf; do
     if [ "$rc" -ne 20 ]; then
         printf '%-22s %9s %9s  %-13s %-13s  %-13s %-13s  %s\n' \
             "$name" - - "kissat=$rc" - - - SKIPPED
+        skipped=$((skipped + 1))
         continue
     fi
+    compared=$((compared + 1))
 
     # The raw proof, both ways: the milestone-2 pair, with drat-trim in the
     # chain neither as checker nor as producer.
@@ -132,9 +135,14 @@ for cnf in "$work"/*.cnf; do
 done
 
 echo
-if [ "$status" -eq 0 ]; then
-    echo "the two checkers agree on every instance"
-else
+if [ "$status" -ne 0 ]; then
     echo "DISAGREEMENT: do not rewrite the README" >&2
+elif [ "$skipped" -ne 0 ] || [ "$compared" -eq 0 ]; then
+    # A row the solver never answered is not a row the two checkers agreed on.
+    # A mistyped KISSAT used to skip all of them and report agreement.
+    echo "INCOMPLETE: $compared compared, $skipped skipped; not agreement" >&2
+    status=1
+else
+    echo "the two checkers agree on every instance"
 fi
 exit "$status"

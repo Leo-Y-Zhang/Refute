@@ -346,6 +346,11 @@ def main():
     print("false accepts   %d" % len(run.failures))
     for line in run.failures:
         print("  " + line)
+    if run.checked == 0:
+        # Zero false accepts out of zero comparisons is not evidence, and it is
+        # what a KISSAT that is not a solver produces.
+        print("nothing was compared: check KISSAT", file=sys.stderr)
+        return 1
     return 1 if run.failures else 0
 
 
