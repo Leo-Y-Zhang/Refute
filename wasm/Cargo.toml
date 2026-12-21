@@ -3,7 +3,7 @@ name = "refute-wasm"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.74"
-license = "MIT"
+license-file = "../LICENCE"
 description = "The WebAssembly export boundary for the Refute proof checker"
 publish = false
 
