@@ -242,11 +242,12 @@ cargo build --release
 cargo test --workspace
 ```
 
-168 tests: 14 proofs that must verify and 24 corruption controls that must not
+170 tests: 14 proofs that must verify and 24 corruption controls that must not
 on the LRAT path, 35 on the DRAT path, 26 boundary cases, 16 on what the clause
 store holds, 15 on the command line contract (one of them Linux-only, since it
 needs a file name that is not UTF-8), 8 on the trust boundary, 19 unit tests
-inside the library, and 11 in the WebAssembly wrapper described below.
+inside the library, 2 that judge random proofs with a second, naive checker, and
+11 in the WebAssembly wrapper described below.
 
 `--workspace` because there are two crates now, and the second one exists for a
 reason worth reading: [the playground](#the-playground).
@@ -431,6 +432,8 @@ rejecting when the answer is unclear.
 ## Documents
 
 `docs/PRD.md`, `docs/TDD.md`, `docs/APP_FLOW.md`, `docs/DESIGN_BRIEF.md`.
+
+[`PRINCIPLES.md`](PRINCIPLES.md) lists on one page what could still be wrong, and which test stops it.
 
 ## Licence
 
