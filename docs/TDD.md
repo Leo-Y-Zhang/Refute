@@ -343,7 +343,7 @@ Assert the literal strings, because a downstream script will grep for them.
    than asserted, Ubuntu and Windows, 15-minute job timeout.
 10. `README.md` — what it does, what it does **not** do (the 2 % measurement,
     stated as a limitation, in the opening section), how to run it, how to
-    regenerate fixtures. `SESSION_HANDOFF.md` with the exact next step.
+    regenerate fixtures.
 11. Full suite green on both OSes; then stop. Push is the owner's call.
 
 ## Benchmark honesty (constrains M5, written now so it is not forgotten)
@@ -960,7 +960,7 @@ checks. The harness output goes into the commit message, as part 1's did.
 9. Full suite on stable and on 1.74.0, locally, both profiles.
 10. `tools/differential.sh`; run it; paste the table into the commit.
 11. **Only now:** the README's opening limitation paragraph, the fixture
-    README's provenance table, `SESSION_HANDOFF.md`.
+    README's provenance table.
 12. Push the branch. CI green on all five jobs. Stop; merging is the owner's.
 
 ## Open questions
@@ -1681,8 +1681,7 @@ divergence attributable to a named rule.
 12. `tools/differential.sh` with the DRAT column; run it, including the vdW
     rungs by `--extra`; paste the table.
 13. `tools/fuzz.py`; run 10,000 cases; paste the summary.
-14. **Only now:** the README's opening, the fixture README's provenance rows,
-    `SESSION_HANDOFF.md`.
+14. **Only now:** the README's opening, the fixture README's provenance rows.
 15. Push the branch. CI green on all five jobs. Stop; merging is the owner's.
 
 ## Open questions
@@ -2402,7 +2401,7 @@ runs in CI, and nothing it measures is a test.
 12. `tools/fuzz.py --force-compaction`, 10,000 cases, zero false accepts, summary
     pasted.
 13. **Only now:** the budget's measured figures into this document beside the
-    projections, the README's scale paragraph, `SESSION_HANDOFF.md`.
+    projections, the README's scale paragraph.
 14. Push the branch. CI green on all five jobs. Stop; merging is the owner's.
 
 Steps 5, 6 and 7 are separable and each is measured on its own. **If step 7
