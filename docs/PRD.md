@@ -170,8 +170,8 @@ All three were answered by the owner on 2026-08-13.
 2. **LICENCE text.** **Answered:** MIT with `Copyright (c) 2026 Leo Y. Zhang`,
    matching the author's other public repositories. The earlier
    "no personal name" proposal read the privacy rule more broadly than it is
-   written; the public name is public. *Superseded: the licence is now the
-   proprietary source-available text in `LICENCE`.*
+   written; the public name is public. *Superseded: since 25 December 2026
+   the licence is the Apache License 2.0 in `LICENSE`.*
 3. **Playground certificate set (M4).** **Answered, and the answer names an
    artefact that cannot be built � see TDD part 5, open question 2.** A217236
    has no published a(4), so there is no refutation of it to certify (its list
