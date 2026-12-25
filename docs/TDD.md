@@ -325,7 +325,7 @@ Assert the literal strings, because a downstream script will grep for them.
 ## Build order
 
 1. `cargo init --lib`, `Cargo.toml` (edition 2021, `rust-version = "1.74"`),
-   MIT `LICENCE`, `.gitignore` already present. Commit.
+   `LICENSE` (MIT then, Apache 2.0 now), `.gitignore` already present. Commit.
 2. `src/lit.rs`, `src/verdict.rs`, `src/limits.rs`. Types only, no logic.
    `check()` stubbed to `Verdict::Verified`. Commit.
 3. `tests/` — write **all** negative and boundary tests, and the positive ones,
