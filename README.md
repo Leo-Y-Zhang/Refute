@@ -129,7 +129,8 @@ Refute until that day:
 | a circuit that multiplies to 16,777,213 | 2.6 MB | 31,169 | 0.78 s | **0.53 s** | 0.98 s | 7.1 MB | 65.3 MB |
 | random 3-SAT, 200 variables | 1.8 MB | 23,072 | 0.41 s | **0.26 s** | 0.34 s | 5.9 MB | 64.5 MB |
 
-The two a(7) proofs here differ in size because `kissat` 4.0.4 wrote this one.
+This a(7) proof is 84.5 MB and not 87.5 because another version of `kissat`,
+4.0.4, wrote it.
 What changed, and why it accepts nothing that it refused before, is part 6 of
 [the design](docs/TDD.md).
 
@@ -385,7 +386,7 @@ network can reach, which is how the page gets measured on a phone before it is
 published rather than after. Loopback is the default; opening a port to the
 network should be something someone typed on purpose.
 
-The module is **80,150 bytes**, has no dependencies, and **imports nothing at
+The module is **80,257 bytes**, has no dependencies, and **imports nothing at
 all** — which is the mechanism behind the one claim the page makes about
 itself. A module with no imports cannot call out, because there is nothing to
 call: no fetch, no clock, no random source, no host function of any kind. Your
@@ -416,7 +417,7 @@ native binary, and the two verdicts must match — 67 pairs, all three verdicts,
 on every push and on both toolchains. The expectations are not written down
 anywhere: they come from the binary, at run time. Add `--extra <dir>` to check
 certificates too large to commit. The A217058 a(4) rung, 2,508,578 bytes, takes
-**8.4 MB of linear memory and 0.85 s** in the browser.
+**8.4 MB of linear memory and 0.85 s** in the browser, measured in August 2026.
 
 ### What it refuses, and why it is not a bug
 
