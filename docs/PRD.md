@@ -567,7 +567,8 @@ project was started for.
   and its formula one unit clause, so propagating from scratch each step
   re-does at most 88 assignments. The complexity buys nothing at this scale, and
   the unsound shortcut — keeping the trail without reason tracking — is exactly
-  the kind of thing this project exists to not do.
+  the kind of thing this project exists to not do. *Adopted in December 2026,
+  with the reason tracking, on proofs of another kind: `docs/TDD.md` part 6.*
 - **An in-process fuzzer (`cargo-fuzz`, `proptest`, `arbitrary`).** The
   interesting oracle is an external C program, so the harness has to drive
   processes whatever language it is written in; a Rust dev-dependency would add

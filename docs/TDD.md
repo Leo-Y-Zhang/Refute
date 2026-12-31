@@ -1303,7 +1303,7 @@ machinery is a reason array plus a retraction path, and **the unsound version of
 it — keeping the trail without tracking reasons — is a false `VERIFIED` waiting
 for a proof that deletes the clause that forced a unit.** Milestone 3 may
 revisit it with a measurement on the 200 MB rung; it must not be adopted without
-one.
+one. *It was adopted with one in December 2026: part 6.*
 
 ## Interfaces
 

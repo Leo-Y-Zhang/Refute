@@ -102,7 +102,7 @@ LRAT. Re-run kissat with --no-binary
 Also unchecked, and out of scope here: backward checking, trimming, core
 extraction, binary LRAT, parallelism.
 
-**A variable is not free on the DRAT path.** It costs about ninety-six bytes
+**A variable is not free on the DRAT path.** It costs about a hundred bytes
 there against about one on the LRAT path, because the watch and occurrence
 vectors carry a slot per literal whether anything is pushed into it or not, so
 that path stops at 2^22 variables rather than the shared 2^26. Measured peak
@@ -213,6 +213,12 @@ of the two here, and measurably so: `kissat` refuses such a formula outright
 with `parse error: expected 'c' or 'p' at start of line`. A mark anywhere other
 than the first line is still an error.
 
+**A formula with more clauses than its header declares is refused.** `drat-trim`
+stops reading at the declared number. Refute used to read to the end, so
+`p cnf 2 1`, `1 2 0`, `0` was a formula with a model to the one and a refuted
+formula to the other. Fewer clauses than declared is a warning, because leaving
+clauses out never makes a formula easier to refute.
+
 **Deletions of unit clauses are honoured.** `drat-trim` ignores them, a rule
 that protects backward checking. Refute checks forward with hints and needs no
 such exception: if a later step needs a deleted unit, its hint lookup fails and
@@ -242,10 +248,10 @@ cargo build --release
 cargo test --workspace
 ```
 
-170 tests: 14 proofs that must verify and 24 corruption controls that must not
-on the LRAT path, 35 on the DRAT path, 26 boundary cases, 16 on what the clause
+175 tests: 14 proofs that must verify and 24 corruption controls that must not
+on the LRAT path, 35 on the DRAT path, 27 boundary cases, 17 on what the clause
 store holds, 15 on the command line contract (one of them Linux-only, since it
-needs a file name that is not UTF-8), 8 on the trust boundary, 19 unit tests
+needs a file name that is not UTF-8), 8 on the trust boundary, 22 unit tests
 inside the library, 2 that judge random proofs with a second, naive checker, and
 11 in the WebAssembly wrapper described below.
 
@@ -361,7 +367,7 @@ network can reach, which is how the page gets measured on a phone before it is
 published rather than after. Loopback is the default; opening a port to the
 network should be something someone typed on purpose.
 
-The module is **73,165 bytes**, has no dependencies, and **imports nothing at
+The module is **80,150 bytes**, has no dependencies, and **imports nothing at
 all** — which is the mechanism behind the one claim the page makes about
 itself. A module with no imports cannot call out, because there is nothing to
 call: no fetch, no clock, no random source, no host function of any kind. Your

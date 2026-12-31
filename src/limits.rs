@@ -22,12 +22,14 @@
 /// against 1,556.5 MB on the DRAT path at 2^24, scaling linearly at about 96
 /// bytes per variable. At 2^26 that is roughly 6 GB bought with a fourteen-byte
 /// line, into Rust's abort-on-allocation-failure path. Hence the second
-/// ceiling below rather than a correction to the comment alone.
+/// ceiling below rather than a correction to the comment alone. Since December
+/// 2026 a variable there costs six bytes more: a value for each of its two
+/// literals and the clause that forced it.
 pub const DEFAULT_MAX_VAR: u32 = 1 << 26;
 
 /// Default variable ceiling on the **DRAT** path: 2^22, about 400 MB.
 ///
-/// Derived from the 96 bytes per variable measured above. Applied together
+/// Derived from the hundred bytes per variable above. Applied together
 /// with [`DEFAULT_MAX_VAR`] and not instead of it, so lowering `max_var` still
 /// tightens both paths. It sits far above anything a real proof reaches: the
 /// largest instance in this project's corpus, the A217058 a(4) rung, declares
@@ -74,7 +76,7 @@ pub struct Limits {
     /// Largest permitted variable index.
     pub max_var: u32,
     /// Largest permitted variable index on the DRAT path, where a variable
-    /// costs about ninety-six bytes rather than one. The effective ceiling
+    /// costs about a hundred bytes rather than one. The effective ceiling
     /// there is the smaller of this and [`Limits::max_var`]; the LRAT path
     /// ignores it.
     pub max_drat_var: u32,
