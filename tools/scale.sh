@@ -4,8 +4,9 @@
 # The ordinary CI checks the committed corpus, whose largest proof is 386 KB;
 # the budget in docs/TDD.md part 4 is stated against an 87 MB one, and a budget
 # nobody re-measures is a sentence rather than a gate. This is the instrument
-# that re-measures it, and the solver gate runs it: it fails when a pair is not
-# verified by both checkers or when there is no pair.
+# that re-measures it, and the solver gate runs it with DRAT_TRIM set: it then
+# fails when a pair is not verified by both checkers, when a formula has no proof
+# beside it, or when there is no pair.
 #
 # Given a directory of .cnf and .drat pairs it prints one row per artefact:
 # bytes, additions, peak live clauses, wall clock and peak working set, and the
@@ -183,8 +184,8 @@ for cnf in "$dir"/*.cnf; do
     name="$(basename "$cnf" .cnf)"
     proof="$dir/${name%.cnf}.drat"
     # The generator writes f_<stem>.cnf beside p_<stem>.drat, so a plain stem
-    # match is tried first and the f/p convention second. Anything else is
-    # skipped and said to be skipped.
+    # match is tried first and the f/p convention second. A formula with
+    # neither is named, and that is a failure.
     if [ ! -f "$proof" ]; then
         proof="$dir/$(echo "$name" | sed 's/^f_/p_/').drat"
     fi
@@ -223,7 +224,8 @@ $(measure "$drat_trim" "$cnf" "$proof" -f)
 EOF
         # The verdict and not the exit code alone: drat-trim also exits 0 when it
         # runs out of memory or time. Its line may open with a carriage return.
-        if [ "$their_code" != "0" ] || ! tr '\r' '\n' < "$work/out" | grep -q '^s VERIFIED'; then
+        # No grep -q: it leaves early, and pipefail then counts the broken pipe.
+        if [ "$their_code" != "0" ] || ! tr '\r' '\n' < "$work/out" | grep '^s VERIFIED' > /dev/null; then
             echo "$name: drat-trim -f did not verify it (exit $their_code)" >&2
             status=1
         fi
