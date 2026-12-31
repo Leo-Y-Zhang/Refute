@@ -57,6 +57,11 @@ struct ClauseMeta {
     start: u32,
     len: u32,
     live: bool,
+    /// Where the last replacement watch was found, counted from the third
+    /// literal, so that the next search goes on from there. A hint: the search
+    /// still reads every literal before it says that there is none. Two bytes
+    /// wide, because that is what `live` leaves of the twelve.
+    from: u16,
 }
 
 /// One entry of a watch list.
@@ -274,6 +279,7 @@ impl Store {
             start,
             len,
             live: true,
+            from: 0,
         });
         self.live = self.live.saturating_add(1);
         self.live_lits = self.live_lits.saturating_add(stored.len());
@@ -739,15 +745,13 @@ impl Store {
     /// Every answer that is not certain is `Keep`: a clause that is never
     /// propagated can only cause a rejection.
     fn visit(&mut self, id: u32, falsified: Lit) -> Visit {
-        let (start, len) = match self.clauses.get(index_of(id)) {
-            // Deletion removes the clause from both its watch lists, so a dead
-            // clause cannot be here.
-            Some(meta) if meta.live => (
-                usize::try_from(meta.start).unwrap_or(usize::MAX),
-                usize::try_from(meta.len).unwrap_or(0),
-            ),
-            _ => return Visit::Keep(falsified),
+        // Deletion removes the clause from both its watch lists, so a dead
+        // clause cannot be here.
+        let Some(meta) = self.clauses.get_mut(index_of(id)).filter(|meta| meta.live) else {
+            return Visit::Keep(falsified);
         };
+        let start = usize::try_from(meta.start).unwrap_or(usize::MAX);
+        let len = usize::try_from(meta.len).unwrap_or(0);
         let literals = self.lits.get_mut(start..start.saturating_add(len));
         let Some([other, second, rest @ ..]) = literals else {
             return Visit::Keep(falsified);
@@ -766,11 +770,24 @@ impl Store {
         if held == TRUE {
             return Visit::Keep(*other);
         }
-        for lit in rest {
-            if value_in(&self.values, *lit) != FALSE {
-                std::mem::swap(second, lit);
-                return Visit::Moved(*second, *other);
+        // From where the last search ended to the end of the clause, and then
+        // everything before that. A long clause is mostly false near its
+        // front, and starting there each time reads the same literals again.
+        let values = &self.values;
+        let open = |lit: &Lit| value_in(values, *lit) != FALSE;
+        let from = usize::from(meta.from).min(rest.len());
+        let (before, after) = rest.split_at_mut(from);
+        let found = match after.iter().position(open) {
+            Some(at) => after.get_mut(at).map(|lit| (lit, from.saturating_add(at))),
+            None => {
+                let at = before.iter().position(open);
+                at.and_then(|at| before.get_mut(at).map(|lit| (lit, at)))
             }
+        };
+        if let Some((lit, at)) = found {
+            std::mem::swap(second, lit);
+            meta.from = u16::try_from(at).unwrap_or(0);
+            return Visit::Moved(*second, *other);
         }
         if held == UNSET {
             Visit::Unit(*other)
