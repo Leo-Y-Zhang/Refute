@@ -19,15 +19,12 @@ use std::io::BufRead;
 
 use crate::checker::Stats;
 use crate::cnf::Cnf;
-use crate::drat::store::{Store, UNSET};
+use crate::drat::store::{Store, TRUE, UNSET};
 use crate::drat::{DratReader, DratStep};
 use crate::limits::Limits;
 use crate::lit::Lit;
 use crate::parse::ParseErrorKind;
 use crate::verdict::{EmptyClauseDerived, Reason, Rejection, Unsupported, Verdict};
-
-/// The variable is assigned true. Kept beside the store's own encoding.
-const VAR_TRUE: u8 = 1;
 
 /// Checks a DRAT proof against a formula.
 ///
@@ -254,7 +251,7 @@ impl Checker {
             match self.store.value(lit) {
                 // Already true, so negating it conflicts at once: the
                 // resolvent is refuted by its own negation alone.
-                VAR_TRUE => return true,
+                TRUE => return true,
                 UNSET => self.store.assign_true(lit.negate()),
                 _ => {}
             }
@@ -275,7 +272,7 @@ impl Checker {
     fn assume_negated(&mut self, lits: &[Lit]) -> bool {
         for lit in lits {
             match self.store.value(*lit) {
-                VAR_TRUE => return true,
+                TRUE => return true,
                 UNSET => self.store.assign_true(lit.negate()),
                 // A repeated literal. Assigning it again is idempotent.
                 _ => {}

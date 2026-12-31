@@ -43,10 +43,10 @@ use crate::lit::Lit;
 
 /// Unassigned.
 pub(crate) const UNSET: u8 = 0;
-/// The variable is assigned true.
-const VAR_TRUE: u8 = 1;
-/// The variable is assigned false.
-const VAR_FALSE: u8 = 2;
+/// The literal is assigned true.
+pub(crate) const TRUE: u8 = 1;
+/// The literal is assigned false.
+pub(crate) const FALSE: u8 = 2;
 
 /// Where one clause's literals live in the arena.
 #[derive(Clone, Copy, Debug)]
@@ -56,18 +56,30 @@ struct ClauseMeta {
     live: bool,
 }
 
+/// One entry of a watch list.
+///
+/// `blocker` is some literal of the clause. While it is true the clause is
+/// satisfied and nothing else about it has to be read, which is the answer
+/// most visits end in, without touching the clause at all. It is a hint and
+/// never evidence: a clause is only ever called unit or falsified after its
+/// own literals have been read.
+#[derive(Clone, Copy, Debug)]
+struct Watch {
+    clause: u32,
+    blocker: Lit,
+}
+
 /// The literal's index into the per-literal vectors: `2v` for `v`, `2v + 1`
-/// for `-v`. Saturating rather than wrapping, because the input is untrusted;
-/// the parser has already refused anything past `Limits::max_var`, so this
-/// never saturates in practice.
+/// for `-v`. Total: a variable is at most `i32::MAX`, so `2v + 1` fits `u32`.
 fn code(lit: Lit) -> usize {
-    let var = usize::try_from(lit.var()).unwrap_or(usize::MAX);
-    let base = var.saturating_mul(2);
-    if lit.is_negated() {
-        base.saturating_add(1)
-    } else {
-        base
-    }
+    let index = lit.var().wrapping_shl(1) | u32::from(lit.is_negated());
+    usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+/// The value of a literal. A free function, so that a clause can be rewritten
+/// while the assignment is read.
+fn value_in(values: &[u8], lit: Lit) -> u8 {
+    values.get(code(lit)).copied().unwrap_or(UNSET)
 }
 
 /// Sorted and duplicate-free, which is both the arena's form and the deletion
@@ -101,16 +113,16 @@ pub(crate) struct Footprint {
     pub(crate) deletion_index_entries: usize,
 }
 
-/// A `Vec<Vec<u32>>`: the slot vector itself, plus every slot's own heap.
+/// A vector of vectors: the slot vector itself, plus every slot's own heap.
 ///
 /// The capacity is passed rather than read from the slice because a slice has
 /// forgotten it, and the outer vector's spare capacity is real memory: it is
 /// 96 bytes per variable whether a literal is ever pushed into it or not, which
 /// is the term `Limits::max_drat_var` exists to bound.
-fn nested_bytes(capacity: usize, slots: &[Vec<u32>]) -> usize {
-    let mut bytes = capacity.saturating_mul(size_of::<Vec<u32>>());
+fn nested_bytes<T>(capacity: usize, slots: &[Vec<T>]) -> usize {
+    let mut bytes = capacity.saturating_mul(size_of::<Vec<T>>());
     for slot in slots {
-        bytes = bytes.saturating_add(slot.capacity().saturating_mul(size_of::<u32>()));
+        bytes = bytes.saturating_add(slot.capacity().saturating_mul(size_of::<T>()));
     }
     bytes
 }
@@ -119,13 +131,14 @@ fn nested_bytes(capacity: usize, slots: &[Vec<u32>]) -> usize {
 pub(crate) struct Store {
     lits: Vec<Lit>,
     clauses: Vec<ClauseMeta>,
-    watches: Vec<Vec<u32>>,
+    watches: Vec<Vec<Watch>>,
     occ: Vec<Vec<u32>>,
     bykey: HashMap<Box<[Lit]>, Vec<u32>>,
     units: Vec<u32>,
     empties: usize,
     live: usize,
-    assign: Vec<u8>,
+    /// One value per literal, both signs written together.
+    values: Vec<u8>,
     trail: Vec<Lit>,
     max_var: u32,
     /// Literals of live clauses, and of dead ones the arena still holds.
@@ -161,7 +174,7 @@ impl Store {
             units: Vec::new(),
             empties: 0,
             live: 0,
-            assign: Vec::new(),
+            values: Vec::new(),
             trail: Vec::new(),
             max_var: 0,
             live_lits: 0,
@@ -188,11 +201,9 @@ impl Store {
             self.max_var = var;
         }
         let vars = usize::try_from(var).unwrap_or(usize::MAX).saturating_add(1);
-        if vars > self.assign.len() {
-            self.assign.resize(vars, UNSET);
-        }
         let codes = vars.saturating_mul(2);
         if codes > self.watches.len() {
+            self.values.resize(codes, UNSET);
             self.watches.resize(codes, Vec::new());
             self.occ.resize(codes, Vec::new());
         }
@@ -484,29 +495,7 @@ impl Store {
 
     /// The value of a literal under the current assignment.
     pub(crate) fn value(&self, lit: Lit) -> u8 {
-        let index = usize::try_from(lit.var()).unwrap_or(usize::MAX);
-        match self.assign.get(index) {
-            Some(&VAR_TRUE) => {
-                if lit.is_negated() {
-                    VAR_FALSE
-                } else {
-                    VAR_TRUE
-                }
-            }
-            Some(&VAR_FALSE) => {
-                if lit.is_negated() {
-                    VAR_TRUE
-                } else {
-                    VAR_FALSE
-                }
-            }
-            _ => UNSET,
-        }
-    }
-
-    /// True when the literal is false under the current assignment.
-    fn is_false(&self, lit: Lit) -> bool {
-        self.value(lit) == VAR_FALSE
+        value_in(&self.values, lit)
     }
 
     /// How many literals are on the trail. The caller's unwind mark.
@@ -517,15 +506,18 @@ impl Store {
     /// Assigns a literal true and pushes it onto the trail.
     pub(crate) fn assign_true(&mut self, lit: Lit) {
         self.grow_to(lit.var());
-        let index = usize::try_from(lit.var()).unwrap_or(usize::MAX);
-        if let Some(slot) = self.assign.get_mut(index) {
-            *slot = if lit.is_negated() {
-                VAR_FALSE
-            } else {
-                VAR_TRUE
-            };
-            self.trail.push(lit);
-            self.stats.assignments = self.stats.assignments.saturating_add(1);
+        self.set(lit, TRUE, FALSE);
+        self.trail.push(lit);
+        self.stats.assignments = self.stats.assignments.saturating_add(1);
+    }
+
+    /// Writes the value of a literal and of its complement.
+    fn set(&mut self, lit: Lit, value: u8, complement: u8) {
+        if let Some(slot) = self.values.get_mut(code(lit)) {
+            *slot = value;
+        }
+        if let Some(slot) = self.values.get_mut(code(lit.negate())) {
+            *slot = complement;
         }
     }
 
@@ -535,12 +527,8 @@ impl Store {
         while self.trail.len() > mark {
             match self.trail.pop() {
                 Some(lit) => {
-                    let index = usize::try_from(lit.var()).unwrap_or(usize::MAX);
-                    if let Some(slot) = self.assign.get_mut(index) {
-                        *slot = UNSET;
-                        self.stats.assignments_undone =
-                            self.stats.assignments_undone.saturating_add(1);
-                    }
+                    self.set(lit, UNSET, UNSET);
+                    self.stats.assignments_undone = self.stats.assignments_undone.saturating_add(1);
                 }
                 None => break,
             }
@@ -566,8 +554,8 @@ impl Store {
                 None => continue,
             };
             match self.value(lit) {
-                VAR_TRUE => continue,
-                VAR_FALSE => return true,
+                TRUE => continue,
+                FALSE => return true,
                 _ => {
                     self.assign_true(lit);
                     self.stats.propagations = self.stats.propagations.saturating_add(1);
@@ -584,108 +572,121 @@ impl Store {
     /// why a resolvent check can start where the RUP check finished.
     pub(crate) fn propagate(&mut self, from: usize) -> bool {
         let mut head = from;
-        while head < self.trail.len() {
-            let assigned = match self.trail.get(head) {
-                Some(lit) => *lit,
-                None => break,
-            };
-            head = head.saturating_add(1);
-            let falsified = assigned.negate();
-            let watch_code = code(falsified);
-
-            let mut at = 0usize;
-            // Indexed rather than iterated, because the list is mutated as it
-            // is walked: a watch that moves is `swap_remove`d from here and
-            // pushed onto another literal's list, and the entry swapped into
-            // its place still has to be visited.
-            while let Some(id) = self
-                .watches
-                .get(watch_code)
-                .and_then(|w| w.get(at))
-                .copied()
-            {
-                self.stats.watch_visits = self.stats.watch_visits.saturating_add(1);
-                match self.visit(id, falsified) {
-                    Visit::Keep => at = at.saturating_add(1),
-                    Visit::Moved(to) => {
-                        if let Some(list) = self.watches.get_mut(watch_code) {
-                            list.swap_remove(at);
-                        }
-                        if let Some(list) = self.watches.get_mut(to) {
-                            list.push(id);
-                        }
-                    }
-                    Visit::Unit(lit) => {
-                        self.assign_true(lit);
-                        self.stats.propagations = self.stats.propagations.saturating_add(1);
-                        at = at.saturating_add(1);
-                    }
-                    Visit::Conflict => return true,
-                }
+        while let Some(assigned) = self.trail.get(head).copied() {
+            if self.falsify(assigned.negate()) {
+                return true;
             }
+            head = head.saturating_add(1);
         }
         false
     }
 
+    /// Visits every clause watching a literal that has just become false.
+    ///
+    /// The list is taken out, walked once and put back: entries that stay are
+    /// moved down over the ones that left, so nothing is searched for and the
+    /// order is kept. A watch only ever moves to a literal that is not false,
+    /// so it never moves back into the list in hand.
+    fn falsify(&mut self, falsified: Lit) -> bool {
+        let slot = code(falsified);
+        let mut list = match self.watches.get_mut(slot) {
+            Some(list) => std::mem::take(list),
+            None => return false,
+        };
+        let mut conflict = false;
+        let mut kept = 0usize;
+        let mut at = 0usize;
+        while let Some(mut watch) = list.get(at).copied() {
+            at = at.saturating_add(1);
+            self.stats.watch_visits = self.stats.watch_visits.saturating_add(1);
+            if self.value(watch.blocker) != TRUE {
+                match self.visit(watch.clause, falsified) {
+                    Visit::Keep(blocker) => watch.blocker = blocker,
+                    Visit::Moved(to, blocker) => {
+                        watch.blocker = blocker;
+                        if let Some(list) = self.watches.get_mut(code(to)) {
+                            list.push(watch);
+                        }
+                        continue;
+                    }
+                    Visit::Unit(lit) => {
+                        self.assign_true(lit);
+                        self.stats.propagations = self.stats.propagations.saturating_add(1);
+                    }
+                    Visit::Conflict => conflict = true,
+                }
+            }
+            if let Some(entry) = list.get_mut(kept) {
+                *entry = watch;
+            }
+            kept = kept.saturating_add(1);
+            if conflict {
+                break;
+            }
+        }
+        // `kept <= at <= len`, so this closes the gap and cannot be out of
+        // range. After a conflict the entries past `at` are still there.
+        list.drain(kept..at);
+        if let Some(home) = self.watches.get_mut(slot) {
+            *home = list;
+        }
+        conflict
+    }
+
     /// One clause of a watch list, under a literal that has just become false.
+    ///
+    /// Every answer that is not certain is `Keep`: a clause that is never
+    /// propagated can only cause a rejection.
     fn visit(&mut self, id: u32, falsified: Lit) -> Visit {
         let (start, len) = match self.clauses.get(index_of(id)) {
+            // Deletion removes the clause from both its watch lists, so a dead
+            // clause cannot be here.
             Some(meta) if meta.live => (
                 usize::try_from(meta.start).unwrap_or(usize::MAX),
                 usize::try_from(meta.len).unwrap_or(0),
             ),
-            // Deletion removes the clause from both its watch lists, so a dead
-            // clause cannot be here. Keeping the entry is the safe answer if
-            // one ever is: a clause that is never propagated can only cause a
-            // rejection.
-            _ => return Visit::Keep,
+            _ => return Visit::Keep(falsified),
         };
-        if len < 2 {
-            return Visit::Keep;
-        }
+        let literals = self.lits.get_mut(start..start.saturating_add(len));
+        let Some([other, second, rest @ ..]) = literals else {
+            return Visit::Keep(falsified);
+        };
         // Normalise so that the falsified literal is the second watch.
-        if self.lits.get(start) == Some(&falsified) {
-            self.lits.swap(start, start.saturating_add(1));
+        if *other == falsified {
+            std::mem::swap(other, second);
         }
-        let other = match self.lits.get(start) {
-            Some(lit) => *lit,
-            None => return Visit::Keep,
-        };
-        if self.value(other) == VAR_TRUE {
-            return Visit::Keep;
+        // Nor can a clause be here that does not watch the literal. Asked
+        // anyway, because the two answers below rest on it: they call every
+        // literal but `other` false, and this one was not looked up.
+        if *second != falsified {
+            return Visit::Keep(falsified);
         }
-        let end = start.saturating_add(len);
-        let mut replacement = None;
-        for at in start.saturating_add(2)..end {
-            match self.lits.get(at) {
-                Some(lit) if !self.is_false(*lit) => {
-                    replacement = Some(at);
-                    break;
-                }
-                _ => {}
+        let held = value_in(&self.values, *other);
+        if held == TRUE {
+            return Visit::Keep(*other);
+        }
+        for lit in rest {
+            if value_in(&self.values, *lit) != FALSE {
+                std::mem::swap(second, lit);
+                return Visit::Moved(*second, *other);
             }
         }
-        match replacement {
-            Some(at) => {
-                let second = start.saturating_add(1);
-                self.lits.swap(second, at);
-                match self.lits.get(second) {
-                    Some(lit) => Visit::Moved(code(*lit)),
-                    None => Visit::Keep,
-                }
-            }
-            None => match self.value(other) {
-                UNSET => Visit::Unit(other),
-                _ => Visit::Conflict,
-            },
+        if held == UNSET {
+            Visit::Unit(*other)
+        } else {
+            Visit::Conflict
         }
     }
 
+    /// Watches the first two literals of a clause, each blocking the other.
     fn watch(&mut self, id: u32, stored: &[Lit]) {
-        for offset in 0..2 {
-            if let Some(lit) = stored.get(offset) {
-                if let Some(list) = self.watches.get_mut(code(*lit)) {
-                    list.push(id);
+        if let [first, second, ..] = *stored {
+            for (lit, blocker) in [(first, second), (second, first)] {
+                if let Some(list) = self.watches.get_mut(code(lit)) {
+                    list.push(Watch {
+                        clause: id,
+                        blocker,
+                    });
                 }
             }
         }
@@ -693,7 +694,7 @@ impl Store {
 
     fn unwatch(&mut self, id: u32, lit: Lit) {
         if let Some(list) = self.watches.get_mut(code(lit)) {
-            if let Some(at) = list.iter().position(|held| *held == id) {
+            if let Some(at) = list.iter().position(|held| held.clause == id) {
                 list.swap_remove(at);
             }
         }
@@ -721,7 +722,7 @@ impl Store {
 
     /// Slots in the assignment vector, for `--stats`.
     pub(crate) fn assignment_slots(&self) -> usize {
-        self.assign.len()
+        self.values.len() / 2
     }
 
     /// What the store holds, walked at the end of a run.
@@ -771,7 +772,7 @@ impl Store {
             .saturating_add(nested_bytes(self.occ.capacity(), &self.occ))
             .saturating_add(self.deletion_index_bytes())
             .saturating_add(self.units.capacity().saturating_mul(size_of::<u32>()))
-            .saturating_add(self.assign.capacity())
+            .saturating_add(self.values.capacity())
             .saturating_add(self.trail.capacity().saturating_mul(lit_bytes));
 
         Footprint {
@@ -805,10 +806,11 @@ impl Store {
 
 /// What to do with one clause in a watch list.
 enum Visit {
-    /// The clause is satisfied or still has two live watches here.
-    Keep,
-    /// The watch moved to the literal code given, so this list is one shorter.
-    Moved(usize),
+    /// The clause is satisfied, by the literal given where there is one.
+    Keep(Lit),
+    /// The watch moved to the first literal, so this list is one shorter. The
+    /// second is the clause's other watch.
+    Moved(Lit, Lit),
     /// Every other literal is false: this one is forced.
     Unit(Lit),
     /// Every literal is false.
