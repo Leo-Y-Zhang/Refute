@@ -308,7 +308,7 @@ fn b11b_tokens_after_a_deletion_terminator_are_rejected() {
 #[test]
 fn b14_an_io_error_names_the_line_that_failed() {
     let formula = std::io::BufReader::new(FailsAfter {
-        lines: vec!["p cnf 2 2\n", "1 2 0\n", "-1 0\n", "1 0\n"],
+        lines: vec!["p cnf 2 3\n", "1 2 0\n", "-1 0\n", "1 0\n"],
         next: 0,
     });
     let outcome = refute::check_readers(formula, Cursor::new(&b""[..]), &Limits::default());

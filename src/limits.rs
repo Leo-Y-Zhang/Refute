@@ -66,7 +66,7 @@ pub const DEFAULT_MAX_DEAD_ARENA_LITS: usize = 1024;
 ///
 /// Not a guess about memory: the store addresses its literals with 32 bits, and
 /// this is the last address. A proof reaches it only on a machine with some
-/// sixty gigabytes to spare, and then the answer has to be a refusal.
+/// fifty gigabytes to spare, and then the answer has to be a refusal.
 pub const DEFAULT_MAX_ARENA_LITS: usize = u32::MAX as usize;
 
 /// Ceilings applied while parsing. Exceeding one is a parse error, never a

@@ -58,7 +58,7 @@ checking only checks the lemmas it keeps, so it verifies mutated proofs a
 forward checker rejects, and is not a valid oracle for one.
 
 Reproduce it with `tools/differential.sh`; it needs `kissat` and `drat-trim`,
-which CI does not have, and every row above reproduces from this repository
+which the [solver gate](.github/workflows/solver-gate.yml) builds in CI, and every row above reproduces from this repository
 alone. Certificates built elsewhere go in with `--extra <dir>`, which is how
 the author's own are checked without this repository depending on another one.
 
@@ -113,14 +113,25 @@ declares 1,209 variables.
 **There is a memory budget, and it is measured rather than asserted.** For the
 largest artefact this project holds — the raw 87.5 MB DRAT refutation behind
 the a(7) rung of [A217058](https://oeis.org/A217058) — **at most 64 MB of peak
-working set**, and at most 16 MB for the same refutation as LRAT. Measured by
-polling the OS every 5 ms, on a release build:
+working set**, and at most 16 MB for the same refutation as LRAT, where 5.5 MB
+and 2.1 s were measured for 117.5 MB of proof.
 
-| artefact | budget | measured |
-|---|---:|---:|
-| a(7) rung, raw `.drat`, 87.5 MB | 64 MB | **31.2 MB**, 51 s |
-| a(7) rung, `.lrat`, 117.5 MB | 16 MB | **5.5 MB**, 2.1 s |
-| `drat-trim -f`, same raw proof | *(not ours)* | 141.2 MB, 34 s |
+**Time and memory, against `drat-trim -f` on the same proofs.** Forward checking
+by both, every lemma, one GitHub runner, one run on 31 December 2026. "Before" is
+Refute until that day:
+
+| proof | size | additions | before | now | `drat-trim -f` | peak, now | peak, `drat-trim` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A217058 a(7), n = 42 | 84.5 MB | 730,832 | 64.5 s | **30.9 s** | 42.7 s | 43.9 MB | 128.6 MB |
+| A217058 a(6), n = 40 | 23.2 MB | 233,467 | 12.3 s | **6.4 s** | 8.4 s | 22.5 MB | 82.0 MB |
+| W(3, 11) = 114 | 37.7 MB | 313,454 | 28.5 s | **12.0 s** | 18.4 s | 31.6 MB | 90.8 MB |
+| W(3, 10) = 97 | 7.3 MB | 77,357 | 3.1 s | **1.6 s** | 2.3 s | 12.7 MB | 69.0 MB |
+| a circuit that multiplies to 16,777,213 | 2.6 MB | 31,169 | 0.78 s | **0.53 s** | 0.98 s | 7.1 MB | 65.3 MB |
+| random 3-SAT, 200 variables | 1.8 MB | 23,072 | 0.41 s | **0.26 s** | 0.34 s | 5.9 MB | 64.5 MB |
+
+The two a(7) proofs here differ in size because `kissat` 4.0.4 wrote this one.
+What changed, and why it accepts nothing that it refused before, is part 6 of
+[the design](docs/TDD.md).
 
 The store holds the **live** clause database and a fixed 12 bytes per addition
 ever made — never the proof's length. It was not always so: the same proof
@@ -128,9 +139,11 @@ peaked at 182.6 MB before this was measured, of which 170 MB was clauses the
 proof had already deleted. `--stats` reports counters and an estimate of the
 DRAT store's final allocations on your own proof, using container capacities
 and a model for the deletion-index hash table; it does not measure peak process
-memory. `tools/scale.sh` re-measures the whole table.
+memory. `tools/scale.sh` re-measures the whole table, and the
+[solver gate](.github/workflows/solver-gate.yml) runs it whenever the checker
+changes, for the code before and the code after.
 
-Nothing above is in CI, which has no solver. What *is* in CI is the property
+What the ordinary suite checks, on every push and without a solver, is the property
 those numbers are consequences of, asserted as counters on committed fixtures:
 at the end of a run the deletion index holds no more entries than the run's
 peak live clause count, and the dead part of the arena is no larger than the
@@ -195,10 +208,12 @@ survives `refute a.cnf b.lrat > log.txt`.
 
 - **Produce proofs.** Refute never runs a solver. Solving and checking stay in
   different programs, or the second opinion is worth nothing.
-- **Beat `drat-trim` on time.** Different algorithm, different input. Getting an
-  LRAT file at all means running `drat-trim -L` first, so any pipeline using
-  Refute includes `drat-trim`'s work and cannot be faster than it. A benchmark
-  table that compares `refute` on LRAT against `drat-trim` on DRAT and calls the
+- **Race `drat-trim` at its own job.** The table above is forward checking on both
+  sides. By default `drat-trim` works backwards and skips the lemmas a refutation
+  does not need, which is another job, and one Refute does not do. And getting an
+  LRAT file at all means running `drat-trim -L` first, so a pipeline that uses
+  one includes `drat-trim`'s work and cannot be faster than it. A benchmark table
+  that compares `refute` on LRAT against `drat-trim` on DRAT and calls the
   difference a speedup is dishonest.
 - **Trim proofs, extract cores, read binary LRAT, or run anything in parallel.**
 
@@ -312,6 +327,9 @@ Most recent run — 10,000 cases at seed 20260814:
 | mutants that are still valid proofs | 10,768 (39.0 %) |
 | Refute stricter, for a reason on the documented list | 257 |
 | **false accepts** | **0** |
+
+The solver gate repeats it in CI with 3,000 cases when the checker changes:
+9,041 comparisons and no false accept for the engine of December 2026.
 
 Three classes are unconditional, because for them rejection is a theorem and
 not an observation: a proof with no empty clause, a truncated proof, and a
