@@ -14,10 +14,9 @@
 # or pass --kissat / --drat-trim.
 set -euo pipefail
 
-# Reads to the end, unlike `grep -q`: under `pipefail` a checker that is still
-# printing when its reader has gone counts as failed.
+# Newer versions of drat-trim open their verdict line with a carriage return.
 verified() {
-    awk '/^s VERIFIED/ { found = 1 } END { exit !found }'
+    awk '/^\r?s VERIFIED/ { found = 1 } END { exit !found }'
 }
 
 kissat="${KISSAT:-}"
