@@ -34,7 +34,7 @@ so whoever quotes a verdict has to show where the formula came from.
 | The engine accepts a step that does not follow, in a case no fixture shows | 12,000 random proofs are decided step by step by a second, naive checker and by trying every assignment | `tests/oracle.rs::random_proofs_stop_where_the_naive_checker_stops` |
 | A literal is still believed after the clause that forced it was deleted | It is dropped with everything derived beside it, and worked out again from what is left | `src/drat/store.rs::the_root_trail_is_what_the_live_clauses_imply_after_any_history`: 120,000 states against a plain fixpoint |
 | A database too large for 32-bit offsets reads the wrong clause | It is refused at the last address | `tests/memory.rs::b43_a_database_past_its_last_address_is_refused` |
-| Refute and `drat-trim` disagree on a real solver's proof | Both judge the same proofs whenever the checker changes | `.github/workflows/solver-gate.yml` |
+| Refute and `drat-trim` disagree on a real solver's proof | Both judge the same proofs whenever the checker changes, and a proof that one of them did not judge is a failure | `.github/workflows/solver-gate.yml`, `tools/test_scale.sh` |
 | A hint is believed although it proves nothing | Every clause length up to 8 with every number of open literals | `tests/oracle.rs::a_clause_forces_a_literal_only_when_no_other_is_open` |
 | An empty, cut or unfinished proof passes | Without the empty clause there is no pass | `tests/boundary.rs::b1_empty_proof_file`, `tests/negative.rs::n6_truncated_proof`, `tests/drat.rs::d6_truncated_has_no_empty_clause` |
 | A right proof is shown for the wrong formula | The steps no longer follow | `tests/negative.rs::n9_different_formula` |

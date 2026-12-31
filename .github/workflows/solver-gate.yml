@@ -52,6 +52,8 @@ jobs:
           kissat/build/kissat --version
           echo "KISSAT=$PWD/kissat/build/kissat" >> "$GITHUB_ENV"
           echo "DRAT_TRIM=$PWD/drat-trim/drat-trim" >> "$GITHUB_ENV"
+      - name: The comparison below goes red when nothing was compared
+        run: tools/test_scale.sh
       - run: cargo build --release
       - name: The same verdict as drat-trim -f on real proofs
         run: tools/differential.sh

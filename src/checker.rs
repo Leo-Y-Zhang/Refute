@@ -44,7 +44,8 @@ pub struct Stats {
     /// Assignments undone while unwinding the trail.
     ///
     /// Equal to `assignments` at the end of every completed run, because the
-    /// trail is emptied after each step. The pair is what makes "the unwind is
+    /// trail is emptied: after each step for LRAT, and once at the end for
+    /// DRAT, which keeps the root trail between steps. The pair is what makes "the unwind is
     /// O(assigned) and not O(vars)" a measurement rather than a claim: an
     /// unwind that cleared the whole assignment vector would undo far more
     /// than was ever assigned, or — clearing without counting — nothing at
