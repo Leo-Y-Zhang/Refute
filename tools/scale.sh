@@ -218,7 +218,8 @@ EOF
 $(measure "$drat_trim" "$cnf" "$proof" -f)
 EOF
         if [ "$their_code" != "0" ]; then
-            echo "$name: drat-trim -f exited $their_code" >&2
+            echo "$name: refute accepts it and drat-trim -f exited $their_code" >&2
+            status=1
         fi
     fi
 
@@ -231,6 +232,6 @@ done
 
 echo
 if [ "$status" -ne 0 ]; then
-    echo "an artefact did not verify: the table above measures nothing" >&2
+    echo "an artefact did not verify in both checkers: the table above measures nothing" >&2
 fi
 exit "$status"

@@ -60,8 +60,8 @@ STRICT_LIST = (
     # derived it, so this is the safe direction.
     "proof contains no empty clause",
     # Refute honours a deletion of a unit clause; drat-trim ignores one, to
-    # protect the root-level trail it keeps across steps. Refute keeps no such
-    # trail, so honouring it costs nothing.
+    # protect the root-level trail it keeps across steps. Refute keeps one too,
+    # but throws it away when a clause that forced a literal on it is deleted.
     "not implied by unit propagation",
     "hints ran out without reaching a conflict",
 )

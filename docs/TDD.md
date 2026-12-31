@@ -3004,7 +3004,7 @@ changed. Three changes, none of which touches a rule:
 
 On a multiplier circuit whose output is fixed to the prime 16,777,213, 31,169
 additions with 2,231 unit clauses among them, the time went on deriving the same
-literals again at every step: 32,611,033 propagations, of which 7,835,561 are
+literals again at every step: 32,611,033 propagations, of which 7,838,317 are
 left when what follows from the live clauses alone is kept between steps.
 
 ## The root trail, and why it is sound

@@ -76,7 +76,10 @@ jobs:
             echo "== $(git -C "$build" log -1 --format='%h %s')"
             tools/scale.sh --refute "$build/target/release/refute" "$pairs"
           done
+      # Another 3,000 on every run. The seed stands in the log, and with it the
+      # same cases can be made again.
       - name: No false accept on 3,000 random formulas and their broken proofs
         run: |
+          echo "seed $GITHUB_RUN_ID"
           REFUTE="$PWD/target/release/refute" tools/fuzz.py \
-            --cases 3000 --seed 20261231 --force-compaction
+            --cases 3000 --seed "$GITHUB_RUN_ID" --force-compaction
