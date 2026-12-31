@@ -81,7 +81,12 @@ if [ -n "$extra" ]; then
 fi
 
 verdict_of() {
-    if "$@" | grep -q '^s VERIFIED'; then
+    # Read to the end before it is searched. `grep -q` leaves at the first
+    # match, drat-trim is still printing its timings, and under `pipefail` its
+    # death by a closed pipe made every verified proof "NOT VERIFIED" on Linux.
+    local said
+    said="$("$@")"
+    if grep -q '^s VERIFIED' <<< "$said"; then
         echo "s VERIFIED"
     else
         echo "s NOT VERIFIED"
