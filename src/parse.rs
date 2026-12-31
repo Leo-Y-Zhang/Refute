@@ -64,6 +64,11 @@ pub enum ParseErrorKind {
     BadHeader(String),
     /// A second `p` line.
     DuplicateHeader,
+    /// A clause past the number the `p` line declares.
+    SurplusClause {
+        /// The number declared.
+        declared: usize,
+    },
     /// A clause identifier that was not strictly positive.
     NonPositiveClauseId(String),
     /// Tokens after the terminator that ends a step.
@@ -126,6 +131,9 @@ impl fmt::Display for ParseErrorKind {
                 )
             }
             Self::DuplicateHeader => write!(f, "a second 'p' header line"),
+            Self::SurplusClause { declared } => {
+                write!(f, "a clause past the {declared} the header declares")
+            }
             Self::NonPositiveClauseId(tok) => {
                 write!(f, "expected a positive clause id, found '{}'", Escaped(tok))
             }

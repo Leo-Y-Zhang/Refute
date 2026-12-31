@@ -1303,7 +1303,7 @@ machinery is a reason array plus a retraction path, and **the unsound version of
 it — keeping the trail without tracking reasons — is a false `VERIFIED` waiting
 for a proof that deletes the clause that forced a unit.** Milestone 3 may
 revisit it with a measurement on the 200 MB rung; it must not be adopted without
-one.
+one. *It was adopted with one in December 2026: part 6.*
 
 ## Interfaces
 
@@ -2979,3 +2979,95 @@ now, and fails if it never sees the module fetched at all.
 - **The rejection detail.** The module returns a verdict and nothing else, so
   the page shows a verdict and nothing else, and says so in its own footer.
   That is open question 4, answered as proposed.
+
+# Part 6 — December 2026: the engine again
+
+*Written after the change, from the runs named below. Parts 1 to 5 are left as
+they were.*
+
+## What was slow
+
+Two things, on two kinds of proof.
+
+On the proof that W(3, 11) = 114, 313,454 additions with 70 unit clauses among
+them, a step visits about 4,800 watch-list entries and forces about 52 literals.
+Nearly all of the time went on reading clauses to learn that nothing had
+changed. Three changes, none of which touches a rule:
+
+- A watch-list entry carries a second literal of its clause. While that one is
+  true the clause is satisfied and is not read.
+- Values are held per literal and not per variable, so that a lookup is a load
+  and not a load, a branch on the sign and a choice.
+- The search for a new literal to watch goes on from where the last one ended,
+  round the clause and back. It still reads every literal before it says that
+  there is none. The position takes two bytes that were padding.
+
+On a multiplier circuit whose output is fixed to the prime 16,777,213, 31,169
+additions with 2,231 unit clauses among them, the time went on deriving the same
+literals again at every step: 32,611,033 propagations, of which 7,838,317 are
+left when what follows from the live clauses alone is kept between steps.
+
+## The root trail, and why it is sound
+
+Part 3 turned this down for want of a measurement, and warned that the unsound
+version is a false `VERIFIED` waiting for a proof that deletes the clause that
+forced a unit. The rule that makes it sound is short:
+
+1. Every literal on the root trail was forced by a live clause whose other
+   literals were false because of literals before it on the trail. The store
+   keeps that clause's identifier.
+2. Deleting a clause that is nobody's reason leaves every such derivation as it
+   was, and can only make the set that follows smaller or the same. It is the
+   same, because the derivations are all still there.
+3. Deleting a clause that is a reason throws the whole trail away. The next step
+   derives it again from what is left. Nothing is repaired in place, so there is
+   no half-right state to get wrong.
+4. When a unit clause is added for a literal that is already there, it becomes
+   the reason. It needs no other literal, so point 1 holds. Solvers write such a
+   clause just before they delete the one that forced the literal, and without
+   this rule each of those deletions would cost a new derivation.
+5. A conflict is never kept. The trail goes, and the next step finds the
+   conflict again.
+
+A clause that is added while there is a root trail is stored with the literals
+the trail makes false at the end, because the first two are the watched ones.
+
+What pins it: `the_root_trail_is_what_the_live_clauses_imply_after_any_history`
+compares the trail with a plain fixpoint after each of 120,000 random additions
+and deletions; `tests/oracle.rs` compares every verdict on 12,000 random proofs,
+step by step, with a checker that keeps nothing. Twelve faults were planted in
+the new code, among them "a deletion keeps the trail" and "the search stops at
+the end of the clause"; each made at least one test fail.
+
+## A gap that was there all along
+
+An arena offset and a clause identifier are 32 bits wide, and the conversion
+saturated. A clause past the last offset was therefore stored *at* the last
+offset, like every one after it, and propagated whatever literals stood there.
+It takes some fifty gigabytes of memory to get that far, which is a large
+proof on a large machine and not an impossible one.
+
+It is a false accept, and it can be shown small. With offsets six bits wide and
+nothing else changed, the old code printed `s VERIFIED` for a formula of 34
+clauses and a proof that is one bare `0`; `kissat` prints a model for the same
+formula. Now a clause that does not fit is refused, after the dead ones have been
+cleared out, and the verdict is not `VERIFIED`. `b43` runs that formula against a
+ceiling lowered to 63 literals.
+
+## What it came to
+
+The solver gate measures the code before and the code after on one machine in one
+run. On 31 December 2026, against `ce7cba3`:
+
+| proof | before | after | `drat-trim -f` | propagations and visits |
+|---|---:|---:|---:|---|
+| A217058 a(7), 84.5 MB | 64.5 s | 30.9 s | 42.7 s | as many visits, each cheaper |
+| W(3, 11), 37.7 MB | 28.5 s | 12.0 s | 18.4 s | as many visits, each cheaper |
+| the prime 16,777,213, 2.6 MB | 0.78 s | 0.53 s | 0.98 s | a quarter of the propagations |
+
+Peak memory on the a(7) proof went from 38.0 MB to 43.9 MB, inside the budget of
+64 MB: a watch-list entry is eight bytes and was four.
+
+It is twice as fast and not ten times. What is left is one visit after another to
+clauses that say nothing, and a forward checker that is given no hints has to make
+them.

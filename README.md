@@ -58,7 +58,7 @@ checking only checks the lemmas it keeps, so it verifies mutated proofs a
 forward checker rejects, and is not a valid oracle for one.
 
 Reproduce it with `tools/differential.sh`; it needs `kissat` and `drat-trim`,
-which CI does not have, and every row above reproduces from this repository
+which the [solver gate](.github/workflows/solver-gate.yml) builds in CI, and every row above reproduces from this repository
 alone. Certificates built elsewhere go in with `--extra <dir>`, which is how
 the author's own are checked without this repository depending on another one.
 
@@ -102,7 +102,7 @@ LRAT. Re-run kissat with --no-binary
 Also unchecked, and out of scope here: backward checking, trimming, core
 extraction, binary LRAT, parallelism.
 
-**A variable is not free on the DRAT path.** It costs about ninety-six bytes
+**A variable is not free on the DRAT path.** It costs about a hundred bytes
 there against about one on the LRAT path, because the watch and occurrence
 vectors carry a slot per literal whether anything is pushed into it or not, so
 that path stops at 2^22 variables rather than the shared 2^26. Measured peak
@@ -113,14 +113,26 @@ declares 1,209 variables.
 **There is a memory budget, and it is measured rather than asserted.** For the
 largest artefact this project holds — the raw 87.5 MB DRAT refutation behind
 the a(7) rung of [A217058](https://oeis.org/A217058) — **at most 64 MB of peak
-working set**, and at most 16 MB for the same refutation as LRAT. Measured by
-polling the OS every 5 ms, on a release build:
+working set**, and at most 16 MB for the same refutation as LRAT, where 5.5 MB
+and 2.1 s were measured for 117.5 MB of proof.
 
-| artefact | budget | measured |
-|---|---:|---:|
-| a(7) rung, raw `.drat`, 87.5 MB | 64 MB | **31.2 MB**, 51 s |
-| a(7) rung, `.lrat`, 117.5 MB | 16 MB | **5.5 MB**, 2.1 s |
-| `drat-trim -f`, same raw proof | *(not ours)* | 141.2 MB, 34 s |
+**Time and memory, against `drat-trim -f` on the same proofs.** Forward checking
+by both, every lemma, one GitHub runner, one run on 31 December 2026. "Before" is
+Refute until that day:
+
+| proof | size | additions | before | now | `drat-trim -f` | peak, now | peak, `drat-trim` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A217058 a(7), n = 42 | 84.5 MB | 730,832 | 64.5 s | **30.9 s** | 42.7 s | 43.9 MB | 128.6 MB |
+| A217058 a(6), n = 40 | 23.2 MB | 233,467 | 12.3 s | **6.4 s** | 8.4 s | 22.5 MB | 82.0 MB |
+| W(3, 11) = 114 | 37.7 MB | 313,454 | 28.5 s | **12.0 s** | 18.4 s | 31.6 MB | 90.8 MB |
+| W(3, 10) = 97 | 7.3 MB | 77,357 | 3.1 s | **1.6 s** | 2.3 s | 12.7 MB | 69.0 MB |
+| a circuit that multiplies to 16,777,213 | 2.6 MB | 31,169 | 0.78 s | **0.53 s** | 0.98 s | 7.1 MB | 65.3 MB |
+| random 3-SAT, 200 variables | 1.8 MB | 23,072 | 0.41 s | **0.26 s** | 0.34 s | 5.9 MB | 64.5 MB |
+
+This a(7) proof is 84.5 MB and not 87.5 because another version of `kissat`,
+4.0.4, wrote it.
+What changed, and why it accepts nothing that it refused before, is part 6 of
+[the design](docs/TDD.md).
 
 The store holds the **live** clause database and a fixed 12 bytes per addition
 ever made — never the proof's length. It was not always so: the same proof
@@ -128,9 +140,11 @@ peaked at 182.6 MB before this was measured, of which 170 MB was clauses the
 proof had already deleted. `--stats` reports counters and an estimate of the
 DRAT store's final allocations on your own proof, using container capacities
 and a model for the deletion-index hash table; it does not measure peak process
-memory. `tools/scale.sh` re-measures the whole table.
+memory. `tools/scale.sh` re-measures the whole table, and the
+[solver gate](.github/workflows/solver-gate.yml) runs it whenever the checker
+changes, for the code before and the code after.
 
-Nothing above is in CI, which has no solver. What *is* in CI is the property
+What the ordinary suite checks, on every push and without a solver, is the property
 those numbers are consequences of, asserted as counters on committed fixtures:
 at the end of a run the deletion index holds no more entries than the run's
 peak live clause count, and the dead part of the arena is no larger than the
@@ -195,10 +209,12 @@ survives `refute a.cnf b.lrat > log.txt`.
 
 - **Produce proofs.** Refute never runs a solver. Solving and checking stay in
   different programs, or the second opinion is worth nothing.
-- **Beat `drat-trim` on time.** Different algorithm, different input. Getting an
-  LRAT file at all means running `drat-trim -L` first, so any pipeline using
-  Refute includes `drat-trim`'s work and cannot be faster than it. A benchmark
-  table that compares `refute` on LRAT against `drat-trim` on DRAT and calls the
+- **Race `drat-trim` at its own job.** The table above is forward checking on both
+  sides. By default `drat-trim` works backwards and skips the lemmas a refutation
+  does not need, which is another job, and one Refute does not do. And getting an
+  LRAT file at all means running `drat-trim -L` first, so a pipeline that uses
+  one includes `drat-trim`'s work and cannot be faster than it. A benchmark table
+  that compares `refute` on LRAT against `drat-trim` on DRAT and calls the
   difference a speedup is dishonest.
 - **Trim proofs, extract cores, read binary LRAT, or run anything in parallel.**
 
@@ -212,6 +228,12 @@ a message naming a token its author cannot see. Refute is the more permissive
 of the two here, and measurably so: `kissat` refuses such a formula outright
 with `parse error: expected 'c' or 'p' at start of line`. A mark anywhere other
 than the first line is still an error.
+
+**A formula with more clauses than its header declares is refused.** `drat-trim`
+stops reading at the declared number. Refute used to read to the end, so
+`p cnf 2 1`, `1 2 0`, `0` was a formula with a model to the one and a refuted
+formula to the other. Fewer clauses than declared is a warning, because leaving
+clauses out never makes a formula easier to refute.
 
 **Deletions of unit clauses are honoured.** `drat-trim` ignores them, a rule
 that protects backward checking. Refute checks forward with hints and needs no
@@ -242,10 +264,10 @@ cargo build --release
 cargo test --workspace
 ```
 
-170 tests: 14 proofs that must verify and 24 corruption controls that must not
-on the LRAT path, 35 on the DRAT path, 26 boundary cases, 16 on what the clause
+175 tests: 14 proofs that must verify and 24 corruption controls that must not
+on the LRAT path, 35 on the DRAT path, 27 boundary cases, 17 on what the clause
 store holds, 15 on the command line contract (one of them Linux-only, since it
-needs a file name that is not UTF-8), 8 on the trust boundary, 19 unit tests
+needs a file name that is not UTF-8), 8 on the trust boundary, 22 unit tests
 inside the library, 2 that judge random proofs with a second, naive checker, and
 11 in the WebAssembly wrapper described below.
 
@@ -307,6 +329,9 @@ Most recent run — 10,000 cases at seed 20260814:
 | Refute stricter, for a reason on the documented list | 257 |
 | **false accepts** | **0** |
 
+The solver gate repeats it in CI with 3,000 cases when the checker changes:
+9,041 comparisons and no false accept for the engine of December 2026.
+
 Three classes are unconditional, because for them rejection is a theorem and
 not an observation: a proof with no empty clause, a truncated proof, and a
 **satisfiable** formula. `s VERIFIED` on any of those is a hard failure
@@ -361,7 +386,7 @@ network can reach, which is how the page gets measured on a phone before it is
 published rather than after. Loopback is the default; opening a port to the
 network should be something someone typed on purpose.
 
-The module is **73,165 bytes**, has no dependencies, and **imports nothing at
+The module is **80,257 bytes**, has no dependencies, and **imports nothing at
 all** — which is the mechanism behind the one claim the page makes about
 itself. A module with no imports cannot call out, because there is nothing to
 call: no fetch, no clock, no random source, no host function of any kind. Your
@@ -392,7 +417,7 @@ native binary, and the two verdicts must match — 67 pairs, all three verdicts,
 on every push and on both toolchains. The expectations are not written down
 anywhere: they come from the binary, at run time. Add `--extra <dir>` to check
 certificates too large to commit. The A217058 a(4) rung, 2,508,578 bytes, takes
-**8.4 MB of linear memory and 0.85 s** in the browser.
+**8.4 MB of linear memory and 0.85 s** in the browser, measured in August 2026.
 
 ### What it refuses, and why it is not a bug
 

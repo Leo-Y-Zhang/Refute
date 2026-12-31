@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Measures what a check costs on artefacts too large to commit.
 #
-# Not CI, and nothing here is a test. CI checks the committed corpus, whose
-# largest proof is 386 KB; the budget in docs/TDD.md part 4 is stated against
-# an 87 MB one, and a budget nobody re-measures is a sentence rather than a
-# gate. This is the instrument that re-measures it.
+# The ordinary CI checks the committed corpus, whose largest proof is 386 KB;
+# the budget in docs/TDD.md part 4 is stated against an 87 MB one, and a budget
+# nobody re-measures is a sentence rather than a gate. This is the instrument
+# that re-measures it, and the solver gate runs it with DRAT_TRIM set: it then
+# fails when a pair is not verified by both checkers, when a formula has no proof
+# beside it, or when there is no pair.
 #
 # Given a directory of .cnf and .drat pairs it prints one row per artefact:
 # bytes, additions, peak live clauses, wall clock and peak working set, and the
@@ -19,7 +21,7 @@
 #
 # The pairs come from a certificate generator run with a --keep option: a .drat
 # is used where it sits beside its .cnf, and an artefact with no proof beside
-# it is skipped rather than re-solved, because re-solving would make the row a
+# it is a failure rather than re-solved, because re-solving would make the row a
 # measurement of the solver.
 #
 # Peak working set is read from the OS, per platform, by polling every 5 ms:
@@ -176,19 +178,22 @@ printf '%-18s %12s %10s %10s %8s %9s %8s %9s\n' \
     artefact bytes additions 'peak live' refute 'peak MB' 'dt -f' 'peak MB'
 
 status=0
+compared=0
 for cnf in "$dir"/*.cnf; do
     [ -e "$cnf" ] || continue
     name="$(basename "$cnf" .cnf)"
     proof="$dir/${name%.cnf}.drat"
     # The generator writes f_<stem>.cnf beside p_<stem>.drat, so a plain stem
-    # match is tried first and the f/p convention second. Anything else is
-    # skipped and said to be skipped.
+    # match is tried first and the f/p convention second. A formula with
+    # neither is named, and that is a failure.
     if [ ! -f "$proof" ]; then
         proof="$dir/$(echo "$name" | sed 's/^f_/p_/').drat"
     fi
     if [ ! -f "$proof" ]; then
         printf '%-18s %12s %10s %10s %8s %9s %8s %9s\n' \
             "$name" "$(wc -c < "$cnf" | tr -d ' ')" - - - - - SKIPPED
+        echo "$name: there is no proof beside it" >&2
+        status=1
         continue
     fi
 
@@ -217,10 +222,15 @@ EOF
         read -r their_peak their_secs their_code <<EOF
 $(measure "$drat_trim" "$cnf" "$proof" -f)
 EOF
-        if [ "$their_code" != "0" ]; then
-            echo "$name: drat-trim -f exited $their_code" >&2
+        # The verdict and not the exit code alone: drat-trim also exits 0 when it
+        # runs out of memory or time. Its line may open with a carriage return.
+        # No grep -q: it leaves early, and pipefail then counts the broken pipe.
+        if [ "$their_code" != "0" ] || ! tr '\r' '\n' < "$work/out" | grep '^s VERIFIED' > /dev/null; then
+            echo "$name: drat-trim -f did not verify it (exit $their_code)" >&2
+            status=1
         fi
     fi
+    compared=$((compared + 1))
 
     printf '%-18s %12s %10s %10s %8s %9s %8s %9s\n' \
         "$name" "$(wc -c < "$proof" | tr -d ' ')" "${additions:--}" "${live:--}" \
@@ -230,7 +240,10 @@ EOF
 done
 
 echo
-if [ "$status" -ne 0 ]; then
-    echo "an artefact did not verify: the table above measures nothing" >&2
+if [ "$compared" -eq 0 ]; then
+    echo "there was nothing to compare in $dir" >&2
+    status=1
+elif [ "$status" -ne 0 ]; then
+    echo "an artefact was not verified by both checkers: the table above measures nothing" >&2
 fi
 exit "$status"

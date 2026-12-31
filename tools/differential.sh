@@ -81,7 +81,9 @@ if [ -n "$extra" ]; then
 fi
 
 verdict_of() {
-    if "$@" | grep -q '^s VERIFIED'; then
+    # Newer versions of drat-trim open their verdict line with a carriage
+    # return, so a search for a line that starts with the verdict missed it.
+    if [ "$("$@" | tr '\r' '\n' | grep -c '^s VERIFIED')" -gt 0 ]; then
         echo "s VERIFIED"
     else
         echo "s NOT VERIFIED"

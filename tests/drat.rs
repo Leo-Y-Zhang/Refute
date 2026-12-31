@@ -97,7 +97,7 @@ fn assert_rat_check_failed(cnf: &str, proof: &str, pivot: i32, candidate: u64) {
 
 /// The two invariants every completed run satisfies, whatever it decided.
 ///
-/// The trail is emptied after every step, so a run that assigned more than it
+/// The trail is emptied before the run ends, so a run that assigned more than it
 /// undid left something behind — which is the milestone-1b hole, in the shape
 /// it would take here. The second is the classification identity: every
 /// addition is counted exactly once, so a checker that skips the classification
@@ -371,10 +371,10 @@ fn b24_unknown_deletion_is_counted_not_rejected() {
 /// B25. A deletion naming a live **unit** clause is honoured.
 ///
 /// The documented difference from `drat-trim`, which ignores such a deletion
-/// to protect a root-level trail it keeps across steps. Refute keeps no such
-/// trail — 87 unit lemmas over 31,195 steps on the A217058 a(4) certificate
-/// made the saving not worth the retraction machinery — so honouring it costs
-/// nothing and is the stricter reading.
+/// to protect a root-level trail it keeps across steps. Refute keeps one as
+/// well, with the clause that forced each literal, and derives it again from
+/// what is left when such a clause is deleted. Honouring is the stricter
+/// reading.
 ///
 /// Without clause `(1)` the formula has a model, so the empty clause does not
 /// follow. Ignoring the deletion verifies this proof.

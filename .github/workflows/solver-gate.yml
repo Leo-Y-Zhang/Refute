@@ -1,0 +1,87 @@
+name: Solver gate
+
+# What the ordinary suite cannot do, because it has neither a solver nor a
+# second checker: real proofs, straight from kissat, judged by Refute and by
+# `drat-trim -f` side by side. Both are built from pinned commits. It runs when
+# the checker or its tools change, and by hand.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'tools/**'
+      - 'Cargo.toml'
+      - '.github/workflows/solver-gate.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KISSAT_COMMIT: 8af8e56f174b778aef3aa45af9f739b2a5f492c2 # 4.0.4
+  DRAT_TRIM_COMMIT: 2e3b2dc0ecf938addbd779d42877b6ed69d9a985
+  # The generator of the A217058 certificates.
+  RECORDS_COMMIT: b6218031c9c135f6a94c3c2245122e7f19b37469
+
+jobs:
+  against-drat-trim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Pinned to a commit, not a tag: a tag is a moving pointer someone
+      # else controls.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build kissat and drat-trim
+        run: |
+          fetch() {
+            git init -q "$2" && git -C "$2" fetch -q --depth 1 "$1" "$3"
+            git -C "$2" checkout -q FETCH_HEAD
+          }
+          cd "$RUNNER_TEMP"
+          fetch https://github.com/arminbiere/kissat kissat "$KISSAT_COMMIT"
+          (cd kissat && ./configure > /dev/null && make -j4 > make.log 2>&1)
+          fetch https://github.com/marijnheule/drat-trim drat-trim "$DRAT_TRIM_COMMIT"
+          gcc -O2 -w -o drat-trim/drat-trim drat-trim/drat-trim.c
+          fetch https://github.com/Leo-Y-Zhang/MathRecords records "$RECORDS_COMMIT"
+          kissat/build/kissat --version
+          echo "KISSAT=$PWD/kissat/build/kissat" >> "$GITHUB_ENV"
+          echo "DRAT_TRIM=$PWD/drat-trim/drat-trim" >> "$GITHUB_ENV"
+      - name: The comparison below goes red when nothing was compared
+        run: tools/test_scale.sh
+      - run: cargo build --release
+      - name: The same verdict as drat-trim -f on real proofs
+        run: tools/differential.sh
+      # The table in README.md. The base branch is measured on the same machine
+      # in the same run, because no other comparison of two times means much.
+      - name: Time and memory, before and after
+        run: |
+          pairs="$RUNNER_TEMP/pairs"
+          tools/scale_instances.py "$pairs"
+          for cnf in "$pairs"/*.cnf; do
+            code=0
+            "$KISSAT" -q --no-binary "$cnf" "${cnf%.cnf}.drat" > /dev/null || code=$?
+            [ "$code" -eq 20 ] || { echo "$cnf: kissat exited $code" >&2; exit 1; }
+          done
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q python-sat==1.9.dev28
+          "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/records/vdw/drat_certify.py" \
+            --seq A217058 --ladder 4-7 --keep "$pairs"
+          git worktree add -q "$RUNNER_TEMP/base" "origin/${GITHUB_BASE_REF:-main}"
+          (cd "$RUNNER_TEMP/base" && cargo build --release -q)
+          for build in "$RUNNER_TEMP/base" "$PWD"; do
+            echo "== $(git -C "$build" log -1 --format='%h %s')"
+            tools/scale.sh --refute "$build/target/release/refute" "$pairs"
+          done
+      # Another 3,000 on every run. The seed stands in the log, and with it the
+      # same cases can be made again.
+      - name: No false accept on 3,000 random formulas and their broken proofs
+        run: |
+          echo "seed $GITHUB_RUN_ID"
+          REFUTE="$PWD/target/release/refute" tools/fuzz.py \
+            --cases 3000 --seed "$GITHUB_RUN_ID" --force-compaction

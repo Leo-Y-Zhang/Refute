@@ -38,7 +38,7 @@ mod common;
 use std::io::Cursor;
 
 use refute::limits::DEFAULT_MAX_LINE_BYTES;
-use refute::{Limits, Reason, Stats, Verdict};
+use refute::{check_readers_with_format, Format, Limits, Reason, Stats, Verdict};
 
 /// A formula with a model. Every hand-built control below runs against it.
 ///
@@ -691,4 +691,55 @@ fn b41_the_longest_line_in_the_corpus_is_nowhere_near_the_ceiling() {
         "the longest proof line in the corpus is {longest} bytes, in {held_by}, \
          against a ceiling of {DEFAULT_MAX_LINE_BYTES}"
     );
+}
+
+/// The store refuses what it cannot address, and not one clause sooner.
+///
+/// The real ceiling is 2^32 - 1 literals, which no test can fill. Past it a
+/// clause used to be filed under the last offset there is, and to propagate
+/// whatever literals stood there: `4 5` below would have been read as `1 2`,
+/// which the two unit clauses falsify. With offsets six bits wide instead of
+/// 32, that code said `s VERIFIED` to this formula, which has a model, and to a
+/// proof that is a bare `0`.
+#[test]
+fn b43_a_database_past_its_last_address_is_refused() {
+    let formula = "p cnf 2 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n";
+    let proof = "2 0\nd 1 2 0\nd -1 2 0\n1 0\n0\n";
+    let run = |max_arena_lits: usize| {
+        let limits = Limits {
+            max_arena_lits,
+            ..Limits::default()
+        };
+        check_readers_with_format(formula.as_bytes(), proof.as_bytes(), &limits, Format::Drat)
+            .verdict
+    };
+    // Eight literals in the formula, then `2`; the two deletions make room for
+    // the rest, but only if the dead are cleared out when they are in the way.
+    assert_eq!(run(9), Verdict::Verified);
+    for (ceiling, line) in [(8, 1), (7, 0), (0, 0)] {
+        match run(ceiling) {
+            Verdict::NotVerified(refusal) => {
+                assert_eq!(refusal.reason, Reason::DatabaseFull, "at {ceiling}");
+                assert_eq!(refusal.line, line, "at {ceiling}");
+            }
+            other => panic!("{ceiling} literals of room gave {other:?}"),
+        }
+    }
+
+    let formula = format!(
+        "p cnf 8 34\n-4 0\n-1 0\n6 7 8 0\n{}1 2 3 0\n4 5 0\n",
+        "6 7 0\n".repeat(29)
+    );
+    for (ceiling, reason) in [(63, Reason::DatabaseFull), (68, Reason::NoConflict)] {
+        let limits = Limits {
+            max_arena_lits: ceiling,
+            ..Limits::default()
+        };
+        let outcome =
+            check_readers_with_format(formula.as_bytes(), &b"0\n"[..], &limits, Format::Drat);
+        match outcome.verdict {
+            Verdict::NotVerified(refusal) => assert_eq!(refusal.reason, reason),
+            other => panic!("a formula with a model gave {other:?}"),
+        }
+    }
 }

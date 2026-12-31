@@ -19,7 +19,8 @@ pub enum Warning {
         /// The largest variable actually seen.
         found: u32,
     },
-    /// The `p` line disagreed with the number of clauses present.
+    /// The `p` line declared more clauses than there are. The other way round
+    /// is a parse error, [`ParseErrorKind::SurplusClause`].
     HeaderClauseMismatch {
         /// The count the header declared.
         declared: usize,
@@ -63,12 +64,19 @@ pub struct Cnf {
 /// DIMACS is whitespace-delimited, not line-oriented: a clause may span lines
 /// and comments may sit between its literals, whatever a given generator
 /// happens to emit. The header is treated as advisory, because a formula whose
-/// header undercounts its variables is still a formula.
+/// header undercounts its variables is still a formula, and one that holds
+/// fewer clauses than declared is no easier to refute for it.
+///
+/// More clauses than declared is the exception. `p cnf 2 1`, `1 2 0`, `0` is
+/// one clause with a model to a reader that counts, and two clauses with none
+/// to a reader that goes to the end; `drat-trim` is the first kind and this is
+/// the second. A verdict would be about a formula somebody else does not have.
 ///
 /// # Errors
 ///
 /// Returns [`ParseError`] for malformed input, for a literal beyond
-/// [`Limits::max_var`], and for a read failure on `reader`.
+/// [`Limits::max_var`], for more clauses than the header declares, and for a
+/// read failure on `reader`.
 pub fn parse_dimacs<R: BufRead>(mut reader: R, limits: &Limits) -> Result<Cnf, ParseError> {
     let mut clauses: Vec<Clause> = Vec::new();
     let mut pending: Vec<Lit> = Vec::new();
@@ -114,6 +122,7 @@ pub fn parse_dimacs<R: BufRead>(mut reader: R, limits: &Limits) -> Result<Cnf, P
                     ));
                 }
                 header = Some(parse_header(line, line_no)?);
+                refuse_surplus(header, clauses.len(), line_no)?;
                 continue;
             }
             _ => {}
@@ -123,6 +132,7 @@ pub fn parse_dimacs<R: BufRead>(mut reader: R, limits: &Limits) -> Result<Cnf, P
             if token == "0" {
                 clauses.push(pending.clone().into_boxed_slice());
                 pending.clear();
+                refuse_surplus(header, clauses.len(), line_no)?;
                 continue;
             }
             if pending.is_empty() {
@@ -179,6 +189,22 @@ pub fn parse_dimacs<R: BufRead>(mut reader: R, limits: &Limits) -> Result<Cnf, P
         clauses,
         warnings,
     })
+}
+
+/// Refuses the first clause past the number the header declares.
+fn refuse_surplus(
+    header: Option<(u32, usize)>,
+    found: usize,
+    line_no: u64,
+) -> Result<(), ParseError> {
+    match header {
+        Some((_, declared)) if found > declared => Err(ParseError::new(
+            Source::Formula,
+            line_no,
+            ParseErrorKind::SurplusClause { declared },
+        )),
+        _ => Ok(()),
+    }
 }
 
 fn parse_header(line: &str, line_no: u64) -> Result<(u32, usize), ParseError> {

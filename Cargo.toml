@@ -8,7 +8,7 @@ members = [".", "wasm"]
 # `[profile.release]` here.
 #
 # Profiles live in the workspace root whatever crate they are for, so tuning
-# the release profile for a 73 KB WebAssembly module would silently have
+# the release profile for an 80 KB WebAssembly module would silently have
 # re-optimised the CLI as well — and every peak-memory and wall-clock figure in
 # part 4 was measured on the release binary as it is built today. A named
 # profile is selected explicitly or not at all.

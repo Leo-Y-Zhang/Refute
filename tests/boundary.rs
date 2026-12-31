@@ -21,7 +21,9 @@ mod common;
 use std::io::Cursor;
 
 use refute::cnf::Warning;
-use refute::{Limits, ParseError, ParseErrorKind, Reason, Source, Verdict};
+use refute::{
+    check_readers_with_format, Format, Limits, ParseError, ParseErrorKind, Reason, Source, Verdict,
+};
 
 fn parse_error_kind(cnf: &str, proof: &str) -> ParseErrorKind {
     match common::verdict(cnf, proof) {
@@ -137,6 +139,42 @@ fn b4_header_overstates_clauses() {
             .any(|w| matches!(w, Warning::HeaderClauseMismatch { .. })),
         "no clause-count warning: {warnings:?}"
     );
+}
+
+/// B44. The header understates the clause count, so a reader that counts and a
+/// reader that goes to the end have different formulas. The first of the three
+/// below declares one clause, which has a model, and was `s VERIFIED` until
+/// December 2026: with a warning on the command line, and on the page with
+/// none.
+#[test]
+fn b44_a_clause_past_the_declared_number_is_refused() {
+    for (formula, line) in [
+        ("p cnf 2 1\n1 2 0\n0\n", 3),
+        ("p cnf 1 1\n1 0 -1 0\n", 2),
+        ("1 0\n-1 0\np cnf 1 1\n", 3),
+    ] {
+        for (format, proof) in [(Format::Drat, "0\n"), (Format::Lrat, "9 0 1 2 0\n")] {
+            let limits = Limits::default();
+            let outcome = check_readers_with_format(
+                Cursor::new(formula),
+                Cursor::new(proof),
+                &limits,
+                format,
+            );
+            match outcome.verdict {
+                Verdict::NotVerified(refusal) => assert_eq!(
+                    refusal.reason,
+                    Reason::Parse(ParseError::new(
+                        Source::Formula,
+                        line,
+                        ParseErrorKind::SurplusClause { declared: 1 }
+                    )),
+                    "{formula}"
+                ),
+                other => panic!("{formula} gave {other:?}"),
+            }
+        }
+    }
 }
 
 /// B5. An integer no machine word holds. A parse error, and specifically not a
@@ -270,7 +308,7 @@ fn b11b_tokens_after_a_deletion_terminator_are_rejected() {
 #[test]
 fn b14_an_io_error_names_the_line_that_failed() {
     let formula = std::io::BufReader::new(FailsAfter {
-        lines: vec!["p cnf 2 2\n", "1 2 0\n", "-1 0\n", "1 0\n"],
+        lines: vec!["p cnf 2 3\n", "1 2 0\n", "-1 0\n", "1 0\n"],
         next: 0,
     });
     let outcome = refute::check_readers(formula, Cursor::new(&b""[..]), &Limits::default());

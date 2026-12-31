@@ -44,7 +44,8 @@ pub struct Stats {
     /// Assignments undone while unwinding the trail.
     ///
     /// Equal to `assignments` at the end of every completed run, because the
-    /// trail is emptied after each step. The pair is what makes "the unwind is
+    /// trail is emptied: after each step for LRAT, and once at the end for
+    /// DRAT, which keeps the root trail between steps. The pair is what makes "the unwind is
     /// O(assigned) and not O(vars)" a measurement rather than a claim: an
     /// unwind that cleared the whole assignment vector would undo far more
     /// than was ever assigned, or — clearing without counting — nothing at
@@ -239,7 +240,7 @@ pub fn check_readers_with_format<F: BufRead, P: BufRead>(
     limits: &Limits,
     format: Format,
 ) -> Outcome {
-    // A variable costs about a byte in the LRAT store and about ninety-six in
+    // A variable costs about a byte in the LRAT store and about a hundred in
     // the DRAT one, so that path parses both files against the tighter
     // ceiling. It has to be the parser: the store grows to whatever variable
     // turns up, so clamping the store's initial size bounds nothing, and a

@@ -22,12 +22,14 @@
 /// against 1,556.5 MB on the DRAT path at 2^24, scaling linearly at about 96
 /// bytes per variable. At 2^26 that is roughly 6 GB bought with a fourteen-byte
 /// line, into Rust's abort-on-allocation-failure path. Hence the second
-/// ceiling below rather than a correction to the comment alone.
+/// ceiling below rather than a correction to the comment alone. Since December
+/// 2026 a variable there costs six bytes more: a value for each of its two
+/// literals and the clause that forced it.
 pub const DEFAULT_MAX_VAR: u32 = 1 << 26;
 
 /// Default variable ceiling on the **DRAT** path: 2^22, about 400 MB.
 ///
-/// Derived from the 96 bytes per variable measured above. Applied together
+/// Derived from the hundred bytes per variable above. Applied together
 /// with [`DEFAULT_MAX_VAR`] and not instead of it, so lowering `max_var` still
 /// tightens both paths. It sits far above anything a real proof reaches: the
 /// largest instance in this project's corpus, the A217058 a(4) rung, declares
@@ -60,6 +62,13 @@ pub const DEFAULT_MAX_LINE_BYTES: usize = 1 << 24;
 /// ten thousand cases would enter the code the milestone added.
 pub const DEFAULT_MAX_DEAD_ARENA_LITS: usize = 1024;
 
+/// Default ceiling on the literals the DRAT store holds at once: 2^32 - 1.
+///
+/// Not a guess about memory: the store addresses its literals with 32 bits, and
+/// this is the last address. A proof reaches it only on a machine with some
+/// fifty gigabytes to spare, and then the answer has to be a refusal.
+pub const DEFAULT_MAX_ARENA_LITS: usize = u32::MAX as usize;
+
 /// Ceilings applied while parsing. Exceeding one is a parse error, never a
 /// resize and never a truncation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,7 +76,7 @@ pub struct Limits {
     /// Largest permitted variable index.
     pub max_var: u32,
     /// Largest permitted variable index on the DRAT path, where a variable
-    /// costs about ninety-six bytes rather than one. The effective ceiling
+    /// costs about a hundred bytes rather than one. The effective ceiling
     /// there is the smaller of this and [`Limits::max_var`]; the LRAT path
     /// ignores it.
     pub max_drat_var: u32,
@@ -101,6 +110,11 @@ pub struct Limits {
     /// is the setting the fuzz harness uses and it is not a sensible default:
     /// it makes the arena copy O(live) per deletion.
     pub max_dead_arena_lits: usize,
+    /// Largest number of literals the DRAT store may hold at once, dead ones
+    /// it cannot reclaim included. Beyond it the proof is not verified, with
+    /// [`crate::verdict::Reason::DatabaseFull`]. A larger value than the
+    /// default changes nothing. The LRAT path ignores it.
+    pub max_arena_lits: usize,
 }
 
 impl Default for Limits {
@@ -111,6 +125,7 @@ impl Default for Limits {
             max_clause_len: DEFAULT_MAX_CLAUSE_LEN,
             max_line_bytes: DEFAULT_MAX_LINE_BYTES,
             max_dead_arena_lits: DEFAULT_MAX_DEAD_ARENA_LITS,
+            max_arena_lits: DEFAULT_MAX_ARENA_LITS,
         }
     }
 }
