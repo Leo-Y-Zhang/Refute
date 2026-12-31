@@ -1,0 +1,33 @@
+name: Solver gate
+on:
+  push:
+    branches: [engine]
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: solvers
+        run: |
+          git clone -q https://github.com/arminbiere/kissat ../kissat && (cd ../kissat && git checkout -q 8af8e56f174b778aef3aa45af9f739b2a5f492c2 && ./configure >/dev/null && make -j4 >/dev/null 2>&1)
+          git clone -q https://github.com/marijnheule/drat-trim ../drat-trim && (cd ../drat-trim && git checkout -q 2e3b2dc0ecf938addbd779d42877b6ed69d9a985 && gcc -O2 -o drat-trim drat-trim.c 2>/dev/null)
+          ../kissat/build/kissat --version
+      - name: proofs
+        run: |
+          python3 tools/scale_instances.py ../pairs
+          for f in ../pairs/*.cnf; do s=$(date +%s); timeout 600 ../kissat/build/kissat -q --no-binary "$f" "${f%.cnf}.drat" >/dev/null; echo "$f exit $? $(( $(date +%s)-s )) s units $(grep -cE '^-?[0-9]+ 0$' "${f%.cnf}.drat")"; done
+          ls -l ../pairs/*.drat
+      - name: measure
+        run: |
+          for rev in origin/main HEAD; do
+            git worktree add -q ../w "$rev" && (cd ../w && cargo build --release -q) && cp ../w/target/release/refute "../refute-$(basename $rev)"
+            git worktree remove --force ../w
+            echo "== $rev"
+            tools/scale.sh --refute "../refute-$(basename $rev)" --drat-trim ../drat-trim/drat-trim ../pairs
+            for c in ../pairs/*.cnf; do "../refute-$(basename $rev)" "$c" "${c%.cnf}.drat" --stats 2>&1 | grep -E "additions|RUP" | cut -c1-230; done
+          done
