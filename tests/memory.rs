@@ -695,11 +695,12 @@ fn b41_the_longest_line_in_the_corpus_is_nowhere_near_the_ceiling() {
 
 /// The store refuses what it cannot address, and not one clause sooner.
 ///
-/// The real ceiling is 2^32 - 1 literals, which no test can fill. What used to
-/// happen past it was a false `VERIFIED` in waiting: every further clause was
-/// filed under the last offset and read somebody else's literals. The same
-/// code with offsets six bits wide accepted a wrong proof within the first few
-/// hundred of the random ones in `tests/oracle.rs`.
+/// The real ceiling is 2^32 - 1 literals, which no test can fill. Past it a
+/// clause used to be filed under the last offset there is, and to propagate
+/// whatever literals stood there: `4 5` below would have been read as `1 2`,
+/// which the two unit clauses falsify. With offsets six bits wide instead of
+/// 32, that code said `s VERIFIED` to this formula, which has a model, and to a
+/// proof that is a bare `0`.
 #[test]
 fn b43_a_database_past_its_last_address_is_refused() {
     let formula = "p cnf 2 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n";
@@ -722,6 +723,23 @@ fn b43_a_database_past_its_last_address_is_refused() {
                 assert_eq!(refusal.line, line, "at {ceiling}");
             }
             other => panic!("{ceiling} literals of room gave {other:?}"),
+        }
+    }
+
+    let formula = format!(
+        "p cnf 8 34\n-4 0\n-1 0\n6 7 8 0\n{}1 2 3 0\n4 5 0\n",
+        "6 7 0\n".repeat(29)
+    );
+    for (ceiling, reason) in [(63, Reason::DatabaseFull), (68, Reason::NoConflict)] {
+        let limits = Limits {
+            max_arena_lits: ceiling,
+            ..Limits::default()
+        };
+        let outcome =
+            check_readers_with_format(formula.as_bytes(), &b"0\n"[..], &limits, Format::Drat);
+        match outcome.verdict {
+            Verdict::NotVerified(refusal) => assert_eq!(refusal.reason, reason),
+            other => panic!("a formula with a model gave {other:?}"),
         }
     }
 }
