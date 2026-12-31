@@ -14,6 +14,12 @@
 # or pass --kissat / --drat-trim.
 set -euo pipefail
 
+# Reads to the end, unlike `grep -q`: under `pipefail` a checker that is still
+# printing when its reader has gone counts as failed.
+verified() {
+    awk '/^s VERIFIED/ { found = 1 } END { exit !found }'
+}
+
 kissat="${KISSAT:-}"
 drat_trim="${DRAT_TRIM:-}"
 # The one fixture whose formula this repository does not build. See the note at
@@ -58,7 +64,7 @@ for name in $(python3 "$root/tools/instances.py" --names); do
     fi
 
     if ! "$drat_trim" "$cnf" "$work/$name.drat" -L "$fixtures/$name.lrat" \
-        | grep -q '^s VERIFIED'; then
+        | verified; then
         echo "$name: drat-trim did not verify its own proof" >&2
         exit 1
     fi
@@ -76,7 +82,7 @@ with open(sys.argv[1], "w", newline="\n") as handle:
     handle.write("0\n")
 PY
 if ! "$drat_trim" "$fixtures/unit_chain.cnf" "$work/unit_chain.drat" \
-    | grep -q '^s VERIFIED'; then
+    | verified; then
     echo "unit_chain: drat-trim rejected the hand-built lemma sequence" >&2
     exit 1
 fi
@@ -87,7 +93,7 @@ echo "validated unit_chain lemma sequence against drat-trim"
 # the formula is drat-trim's verdict on the same sequence in DRAT form.
 printf '1 3 0\n0\n' > "$work/resolvent_propagates.drat"
 if ! "$drat_trim" "$fixtures/resolvent_propagates.cnf" \
-    "$work/resolvent_propagates.drat" | grep -q '^s VERIFIED'; then
+    "$work/resolvent_propagates.drat" | verified; then
     echo "resolvent_propagates: drat-trim rejected the hand-built lemma sequence" >&2
     exit 1
 fi
@@ -132,7 +138,7 @@ for name in tiny_unsat deletes_originals real_rat_proof rat_pigeonhole; do
     tr -d '\r' < "$work/$name.raw" > "$fixtures/$name.drat"
     # Forward, never the default. Backward checking only checks the lemmas it
     # keeps, so it is not an oracle for a forward checker.
-    if ! "$drat_trim" "$cnf" "$fixtures/$name.drat" -f | grep -q '^s VERIFIED'; then
+    if ! "$drat_trim" "$cnf" "$fixtures/$name.drat" -f | verified; then
         echo "$name: drat-trim -f did not verify the raw proof" >&2
         exit 1
     fi
@@ -169,7 +175,7 @@ with open(sys.argv[1]) as source, open(sys.argv[2], "w", newline="\n") as out:
         out.write(" ".join(tokens[1:end] + ["0"]) + "\n")
 PY
 if ! "$drat_trim" "$fixtures/dup_literal.cnf" "$work/dup_literal.drat" \
-    | grep -q '^s VERIFIED'; then
+    | verified; then
     echo "dup_literal: drat-trim rejected the proof against the edited formula" >&2
     exit 1
 fi
@@ -181,7 +187,7 @@ echo "validated dup_literal against drat-trim"
 # Same check the two hand-built positives get: the same lemmas in DRAT form.
 printf '2 0\n0\n' > "$work/r11.drat"
 if ! "$drat_trim" "$fixtures/r11_rat_lemma_that_is_already_rup.cnf" \
-    "$work/r11.drat" | grep -q '^s VERIFIED'; then
+    "$work/r11.drat" | verified; then
     echo "r11: drat-trim rejected the lemma sequence Refute is strict about" >&2
     exit 1
 fi
@@ -216,7 +222,7 @@ else
         exit 1
     fi
     if ! "$drat_trim" "$fixtures/vdw_a217058_n21.cnf" \
-        "$fixtures/vdw_a217058_n21.drat" -f | grep -q '^s VERIFIED'; then
+        "$fixtures/vdw_a217058_n21.drat" -f | verified; then
         echo "vdw_a217058_n21: drat-trim did not verify its own proof" >&2
         exit 1
     fi
