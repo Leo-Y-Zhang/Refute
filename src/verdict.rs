@@ -105,6 +105,10 @@ pub enum Reason {
     },
     /// The proof ended without deriving the empty clause.
     NoEmptyClause,
+    /// The live clauses do not fit in the DRAT store: see
+    /// [`crate::limits::Limits::max_arena_lits`]. Nothing is known to be wrong
+    /// with the proof, and it is not verified.
+    DatabaseFull,
     /// A RAT-shaped step whose lemma has no literals.
     ///
     /// The pivot is the lemma's first literal, so an empty lemma has none, so
@@ -181,6 +185,7 @@ impl fmt::Display for Reason {
                 )
             }
             Self::NoEmptyClause => write!(f, "proof contains no empty clause"),
+            Self::DatabaseFull => write!(f, "more live literals than this checker can hold"),
             Self::RatWithoutPivot => write!(f, "a lemma with no literals has no pivot"),
             Self::MissingResolvent { pivot } => write!(
                 f,

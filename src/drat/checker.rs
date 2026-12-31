@@ -46,11 +46,24 @@ pub(crate) fn check_with_stats<R: BufRead>(
         store: Store::new(cnf, limits),
     };
     let verdict = checker.run(proof);
+    // Nothing is held after the run, so that `assignments ==
+    // assignments_undone` stays a statement about every one of them.
+    checker.store.unsettle();
     (verdict, checker.stats())
 }
 
 struct Checker {
     store: Store,
+}
+
+/// What assuming the negation of a lemma came to, before any propagation.
+enum Assumed {
+    /// Nothing yet.
+    Open,
+    /// The lemma holds a literal and its negation.
+    Tautology,
+    /// The live clauses already imply one of its literals.
+    Conflict,
 }
 
 /// A refusal on its way out of a step check: the reason, and the candidate it
@@ -79,6 +92,14 @@ impl Checker {
     }
 
     fn run<R: BufRead>(&mut self, proof: DratReader<R>) -> Verdict {
+        if self.store.full {
+            return Verdict::NotVerified(Rejection {
+                step: None,
+                line: 0,
+                resolvent: None,
+                reason: Reason::DatabaseFull,
+            });
+        }
         for step in proof {
             let step = match step {
                 Ok(step) => step,
@@ -141,7 +162,14 @@ impl Checker {
         }
 
         let derived_empty_clause = lits.is_empty();
-        self.store.add(lits);
+        if self.store.add(lits).is_none() {
+            return Some(Verdict::NotVerified(Rejection {
+                step: Some(id),
+                line,
+                resolvent: None,
+                reason: Reason::DatabaseFull,
+            }));
+        }
         if derived_empty_clause {
             // The one site in this checker that builds the evidence, reached
             // only after the step that added the empty clause returned `Ok`.
@@ -176,15 +204,21 @@ impl Checker {
     ///    literal no clause forces makes every check easier to pass, which is
     ///    why the satisfiable-formula fixtures are the controls that matter.
     fn check(&mut self, lits: &[Lit]) -> Result<(), Refusal> {
-        // The trail is empty here: every step unwinds itself completely.
-        if self.assume_negated(lits) {
-            self.store.unwind(0);
+        // Every step starts and ends on the root trail: what the live clauses
+        // imply on their own. If that is already a conflict, anything follows.
+        let Some(root) = self.store.settle() else {
+            self.store.stats.rup_additions = self.store.stats.rup_additions.saturating_add(1);
+            return Ok(());
+        };
+        let assumed = self.assume_negated(lits);
+        if matches!(assumed, Assumed::Tautology) {
+            self.store.unwind(root);
             self.store.stats.tautological_additions =
                 self.store.stats.tautological_additions.saturating_add(1);
             return Ok(());
         }
-        if self.store.propagate_from_scratch() {
-            self.store.unwind(0);
+        if matches!(assumed, Assumed::Conflict) || self.store.propagate(root) {
+            self.store.unwind(root);
             self.store.stats.rup_additions = self.store.stats.rup_additions.saturating_add(1);
             return Ok(());
         }
@@ -196,7 +230,7 @@ impl Checker {
         let pivot = match lits.first() {
             Some(pivot) => *pivot,
             None => {
-                self.store.unwind(0);
+                self.store.unwind(root);
                 return Err(Refusal {
                     reason: Reason::NoConflict,
                     candidate: None,
@@ -221,7 +255,7 @@ impl Checker {
             // no file to disagree with.
             self.store.unwind(base);
             if !refuted {
-                self.store.unwind(0);
+                self.store.unwind(root);
                 return Err(Refusal {
                     reason: Reason::RatCheckFailed { pivot },
                     candidate: Some(candidate),
@@ -233,7 +267,7 @@ impl Checker {
         // clause holding the negated pivot, because RAT is a claim about all
         // of them, and a candidate whose resolvent is trivially refuted is
         // still a candidate that was checked.
-        self.store.unwind(0);
+        self.store.unwind(root);
         Ok(())
     }
 
@@ -261,23 +295,25 @@ impl Checker {
 
     /// Puts the negation of a lemma on the trail.
     ///
-    /// Returns `true` when the lemma is a tautology, which the caller accepts:
-    /// adding `x or not-x` preserves satisfiability and it can never be the
-    /// empty clause. This is the one permissive rule on an addition, and
-    /// rejecting instead would be a false rejection with no safety benefit.
+    /// A tautology is accepted by the caller: adding `x or not-x` preserves
+    /// satisfiability and it can never be the empty clause. This is the one
+    /// permissive rule on an addition, and rejecting instead would be a false
+    /// rejection with no safety benefit.
     ///
     /// A repeated literal is *not* a tautology. `-2 -2` is the clause `-2`,
     /// and assigning it twice is idempotent; a checker that reads the repeat
     /// as `x or not-x` accepts a lemma before anything is checked at all.
-    fn assume_negated(&mut self, lits: &[Lit]) -> bool {
+    fn assume_negated(&mut self, lits: &[Lit]) -> Assumed {
         for lit in lits {
             match self.store.value(*lit) {
-                TRUE => return true,
+                // True before this lemma was looked at, or made true by it.
+                TRUE if lits.contains(&lit.negate()) => return Assumed::Tautology,
+                TRUE => return Assumed::Conflict,
                 UNSET => self.store.assign_true(lit.negate()),
-                // A repeated literal. Assigning it again is idempotent.
+                // A repeated literal, or one the root trail makes false.
                 _ => {}
             }
         }
-        false
+        Assumed::Open
     }
 }

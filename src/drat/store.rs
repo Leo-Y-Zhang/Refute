@@ -19,19 +19,22 @@
 //!   against at least 1,309,853 clause visits on the same rung. `drat-trim`'s
 //!   LRAT deletes far harder than the file the solver wrote, so the live
 //!   database it leaves behind is small enough to scan and this one is not.
-//! - **No persistent root-level trail.** The a(4) rung's formula has one unit
-//!   clause and its proof adds 87 more over 31,195 steps, so propagating from
-//!   scratch re-does at most 88 assignments per step. The saving is small, the
-//!   machinery is a reason array plus a retraction path, and the unsound
-//!   version of it — keeping the trail without tracking reasons — is a false
-//!   `VERIFIED` waiting for a proof that deletes the clause that forced a
-//!   unit. It is also why Refute can honour a deletion of a unit clause, which
-//!   `drat-trim` must ignore.
+//! - **The root trail is kept, whole or not at all.** What unit propagation
+//!   derives from the live clauses alone is the same for every step until a
+//!   clause comes or goes, so it is worked out once and each step starts from
+//!   its end. Keeping it without knowing why each literal is on it would be a
+//!   false `VERIFIED` waiting for a proof that deletes the clause that forced a
+//!   unit, so every literal on it carries the clause that forced it, and
+//!   deleting any such clause throws the whole trail away, to be derived again
+//!   from what is left. That is how Refute can honour a deletion of a unit
+//!   clause, which `drat-trim` must ignore. Until December 2026 it was derived
+//!   from nothing on every step, which a proof with thousands of unit clauses
+//!   pays for thousands of times over: see `docs/TDD.md` part 6.
 //!
-//! **Clauses enter and leave only while the trail is empty.** That is what
-//! makes the watched-literal invariant trivially true at insertion, and it is
-//! checkable rather than asserted: `assignments == assignments_undone` at the
-//! end of every run, on every fixture.
+//! **Clauses enter and leave only while the trail is the root trail or empty.**
+//! That is what makes the watched-literal invariant easy to keep at insertion,
+//! and it is checkable rather than asserted: `assignments ==
+//! assignments_undone` at the end of every run, on every fixture.
 
 use std::collections::HashMap;
 use std::mem::size_of;
@@ -139,6 +142,12 @@ pub(crate) struct Store {
     live: usize,
     /// One value per literal, both signs written together.
     values: Vec<u8>,
+    /// Per variable, the clause that forced it. Only read for a variable on
+    /// the root trail, where every literal was forced by some clause.
+    reason: Vec<u32>,
+    /// Whether the trail, between steps, is everything unit propagation
+    /// derives from the live clauses. When it is not, the trail is empty.
+    settled: bool,
     trail: Vec<Lit>,
     max_var: u32,
     /// Literals of live clauses, and of dead ones the arena still holds.
@@ -155,6 +164,10 @@ pub(crate) struct Store {
     /// Held here because `delete` is where the trigger fires and `delete` has
     /// no other reason to know about limits.
     max_dead_arena_lits: usize,
+    /// The most literals the arena may hold, from [`Limits::max_arena_lits`].
+    max_arena_lits: usize,
+    /// Whether the formula itself did not fit.
+    pub(crate) full: bool,
     /// The counters, kept here because this is where nearly everything worth
     /// counting happens.
     pub(crate) stats: Stats,
@@ -175,11 +188,15 @@ impl Store {
             empties: 0,
             live: 0,
             values: Vec::new(),
+            reason: Vec::new(),
+            settled: false,
             trail: Vec::new(),
             max_var: 0,
             live_lits: 0,
             dead_lits: 0,
             max_dead_arena_lits: limits.max_dead_arena_lits,
+            max_arena_lits: limits.max_arena_lits,
+            full: false,
             stats: Stats::default(),
         };
         // Sized from the largest variable the formula actually mentions, never
@@ -189,9 +206,7 @@ impl Store {
         // vectors of vectors, so the same mistake would cost 24 bytes per
         // literal code rather than one.
         store.grow_to(max_var);
-        for clause in &cnf.clauses {
-            store.add(clause);
-        }
+        store.full = cnf.clauses.iter().any(|clause| store.add(clause).is_none());
         store
     }
 
@@ -204,6 +219,7 @@ impl Store {
         let codes = vars.saturating_mul(2);
         if codes > self.watches.len() {
             self.values.resize(codes, UNSET);
+            self.reason.resize(vars, 0);
             self.watches.resize(codes, Vec::new());
             self.occ.resize(codes, Vec::new());
         }
@@ -221,24 +237,44 @@ impl Store {
             .saturating_add(1)
     }
 
-    /// Adds a clause and returns its identifier.
+    /// Adds a clause and returns its identifier, or `None` when there is no
+    /// room for it, and then nothing has changed.
     ///
     /// Identifiers are dense and strictly increasing: originals are `1..n`,
     /// lemmas continue from `n + 1` in proof order.
-    pub(crate) fn add(&mut self, lits: &[Lit]) -> u32 {
-        let stored = normalize(lits);
-        for lit in &stored {
+    ///
+    /// Room is a question of soundness and not only of memory. An arena offset
+    /// and an identifier are 32 bits wide. Until December 2026 a clause past
+    /// that was filed under the last offset there is, so every such clause read
+    /// the same literals, whatever its own were, and propagated from them.
+    pub(crate) fn add(&mut self, lits: &[Lit]) -> Option<u32> {
+        let key = normalize(lits);
+        let mut end = self.lits.len().saturating_add(key.len());
+        if end > self.max_arena_lits && self.dead_lits > 0 {
+            self.compact();
+            end = self.lits.len().saturating_add(key.len());
+        }
+        if end > self.max_arena_lits {
+            return None;
+        }
+        let start = u32::try_from(self.lits.len()).ok()?;
+        let id = u32::try_from(self.clauses.len().saturating_add(1)).ok()?;
+        let len = u32::try_from(key.len()).ok()?;
+
+        for lit in &key {
             self.grow_to(lit.var());
         }
-        let start = u32::try_from(self.lits.len()).unwrap_or(u32::MAX);
-        let len = u32::try_from(stored.len()).unwrap_or(u32::MAX);
+        // The watched literals are the first two, so the ones the root trail
+        // makes false go last. With no root trail this changes nothing.
+        let mut stored = key.clone();
+        stored.sort_by_key(|lit| self.value(*lit) == FALSE);
+
         self.lits.extend_from_slice(&stored);
         self.clauses.push(ClauseMeta {
             start,
             len,
             live: true,
         });
-        let id = u32::try_from(self.clauses.len()).unwrap_or(u32::MAX);
         self.live = self.live.saturating_add(1);
         self.live_lits = self.live_lits.saturating_add(stored.len());
         self.stats.peak_live_clauses = self.stats.peak_live_clauses.max(self.live);
@@ -251,18 +287,50 @@ impl Store {
         }
         // A list and not a single value, because duplicates are real.
         self.bykey
-            .entry(stored.clone().into_boxed_slice())
+            .entry(key.into_boxed_slice())
             .or_default()
             .push(id);
 
         match stored.len() {
             0 => self.empties = self.empties.saturating_add(1),
-            // A one-literal clause cannot hold two watches, so it is enqueued
-            // at the start of every propagation instead.
+            // A one-literal clause cannot hold two watches, so the root trail
+            // starts from these instead.
             1 => self.units.push(id),
             _ => self.watch(id, &stored),
         }
-        id
+        if self.settled {
+            self.extend_root(id, &stored);
+        }
+        Some(id)
+    }
+
+    /// Adds to the root trail what follows from it and one new clause, whose
+    /// literals come with the false ones last.
+    fn extend_root(&mut self, id: u32, stored: &[Lit]) {
+        let (first, rest) = match stored {
+            [first, rest @ ..] => (*first, rest),
+            [] => return,
+        };
+        if rest.first().is_some_and(|lit| self.value(*lit) != FALSE) {
+            return;
+        }
+        match self.value(first) {
+            UNSET => {
+                let from = self.trail.len();
+                self.force(first, id);
+                if self.propagate(from) {
+                    self.unsettle();
+                }
+            }
+            // Every literal is false: the live clauses refute themselves, and
+            // `settle` will say so.
+            FALSE => self.unsettle(),
+            // A solver writes a unit clause for a literal it already has, and
+            // then deletes the clause that forced it. The unit clause alone is
+            // reason enough, and it stays.
+            _ if rest.is_empty() => self.set_reason(first, id),
+            _ => {}
+        }
     }
 
     /// Removes exactly one live copy of the clause `lits` names.
@@ -295,6 +363,11 @@ impl Store {
         // that looks like a corrupt certificate.
         if emptied {
             self.bykey.remove(key.as_slice());
+        }
+        // Before anything else changes: what this clause forced is no longer
+        // known to follow, nor is anything derived after it.
+        if key.iter().any(|lit| self.is_forced_by(*lit, id)) {
+            self.unsettle();
         }
         let meta = match self.clauses.get_mut(index_of(id)) {
             Some(meta) => meta,
@@ -333,8 +406,8 @@ impl Store {
                 }
             }
             // The two watched literals are the first two in the arena, however
-            // often propagation has swapped them since. Deletion happens with
-            // the trail empty, so nothing is mid-swap.
+            // often propagation has swapped them since. Deletion happens
+            // between steps, so nothing is mid-swap.
             _ => {
                 for offset in 0..2 {
                     if let Some(lit) = self.literal_at(id, offset) {
@@ -343,11 +416,8 @@ impl Store {
                 }
             }
         }
-        // The only call site, and the reason the trail is empty here: deletion
-        // happens between steps, and every step unwinds itself completely.
-        // `assignments == assignments_undone` already asserts that on every
-        // positive fixture, so the identity stops being a nicety and becomes
-        // the precondition this depends on.
+        // Nothing on the root trail refers to the arena: a reason is an
+        // identifier, and identifiers do not move.
         //
         // Both halves of the trigger matter. The ratio alone would copy a
         // four-literal arena the first time a proof deleted its second clause;
@@ -535,34 +605,68 @@ impl Store {
         }
     }
 
-    /// Unit propagation from scratch: the unit clauses, then the trail.
-    ///
-    /// Called once per step, before any candidate is looked at. The empty
-    /// clause in the *formula* is a conflict on its own, which is how a
-    /// formula holding a bare `0` is refuted in one step.
-    pub(crate) fn propagate_from_scratch(&mut self) -> bool {
-        if self.empties > 0 {
-            return true;
+    /// Assigns a literal that a clause leaves no other choice about.
+    fn force(&mut self, lit: Lit, id: u32) {
+        self.assign_true(lit);
+        self.set_reason(lit, id);
+        self.stats.propagations = self.stats.propagations.saturating_add(1);
+    }
+
+    fn set_reason(&mut self, lit: Lit, id: u32) {
+        let index = usize::try_from(lit.var()).unwrap_or(usize::MAX);
+        if let Some(slot) = self.reason.get_mut(index) {
+            *slot = id;
         }
-        for index in 0..self.units.len() {
-            let id = match self.units.get(index) {
-                Some(id) => *id,
-                None => break,
-            };
-            let lit = match self.literal_at(id, 0) {
-                Some(lit) => lit,
-                None => continue,
-            };
-            match self.value(lit) {
-                TRUE => continue,
-                FALSE => return true,
-                _ => {
-                    self.assign_true(lit);
-                    self.stats.propagations = self.stats.propagations.saturating_add(1);
+    }
+
+    /// Whether a literal is on the root trail because of this clause.
+    fn is_forced_by(&self, lit: Lit, id: u32) -> bool {
+        let index = usize::try_from(lit.var()).unwrap_or(usize::MAX);
+        self.value(lit) == TRUE && self.reason.get(index) == Some(&id)
+    }
+
+    /// Makes the trail everything unit propagation derives from the live
+    /// clauses alone, and returns its length: the mark every step unwinds to.
+    ///
+    /// `None` when that is a conflict, so that every clause follows. A formula
+    /// holding a bare `0` is refuted here, in one step. A conflict is never
+    /// kept: the trail is empty again, and the next step finds it anew.
+    ///
+    /// Called once per step, before the lemma is looked at, with nothing on
+    /// the trail but the root.
+    pub(crate) fn settle(&mut self) -> Option<usize> {
+        if self.empties > 0 {
+            return None;
+        }
+        if !self.settled {
+            for index in 0..self.units.len() {
+                let id = self.units.get(index).copied()?;
+                let Some(lit) = self.literal_at(id, 0) else {
+                    continue;
+                };
+                match self.value(lit) {
+                    TRUE => {}
+                    FALSE => {
+                        self.unsettle();
+                        return None;
+                    }
+                    _ => self.force(lit, id),
                 }
             }
+            if self.propagate(0) {
+                self.unsettle();
+                return None;
+            }
+            self.settled = true;
         }
-        self.propagate(0)
+        Some(self.trail.len())
+    }
+
+    /// Throws the root trail away, whole. Part of it might still follow, and
+    /// finding out which part is what [`Store::settle`] does.
+    pub(crate) fn unsettle(&mut self) {
+        self.unwind(0);
+        self.settled = false;
     }
 
     /// Watched-literal propagation over the trail from `from`.
@@ -609,10 +713,7 @@ impl Store {
                         }
                         continue;
                     }
-                    Visit::Unit(lit) => {
-                        self.assign_true(lit);
-                        self.stats.propagations = self.stats.propagations.saturating_add(1);
-                    }
+                    Visit::Unit(lit) => self.force(lit, watch.clause),
                     Visit::Conflict => conflict = true,
                 }
             }
@@ -773,6 +874,7 @@ impl Store {
             .saturating_add(self.deletion_index_bytes())
             .saturating_add(self.units.capacity().saturating_mul(size_of::<u32>()))
             .saturating_add(self.values.capacity())
+            .saturating_add(self.reason.capacity().saturating_mul(size_of::<u32>()))
             .saturating_add(self.trail.capacity().saturating_mul(lit_bytes));
 
         Footprint {
@@ -913,8 +1015,7 @@ mod tests {
     #[test]
     fn propagation_derives_a_conflict_from_units_alone() {
         let mut store = store("p cnf 2 3\n1 0\n-1 2 0\n-2 0\n");
-        assert!(store.propagate_from_scratch(), "the formula is refutable");
-        store.unwind(0);
+        assert_eq!(store.settle(), None, "the formula is refutable");
         assert_eq!(store.trail_len(), 0);
     }
 
@@ -922,9 +1023,121 @@ mod tests {
     fn deleting_a_unit_clause_takes_its_propagation_with_it() {
         let mut store = store("p cnf 2 3\n1 0\n-1 2 0\n-2 0\n");
         assert!(store.delete(&[lit(1)]));
+        assert_eq!(store.settle(), Some(2), "the deletion was not honoured");
+    }
+
+    /// The root trail as a sorted list, or `None` for a conflict.
+    fn root(store: &mut Store) -> Option<Vec<Lit>> {
+        store.settle().map(|len| {
+            let mut kept = store.trail.clone();
+            assert_eq!(kept.len(), len, "a mark that is not the end of the trail");
+            kept.sort_unstable();
+            kept
+        })
+    }
+
+    #[test]
+    fn a_clause_that_forced_nothing_leaves_the_root_trail_alone() {
+        let mut store = store("p cnf 4 4\n1 0\n-1 2 0\n1 2 0\n-2 3 4 0\n");
+        assert_eq!(root(&mut store), Some(vec![lit(1), lit(2)]));
+        let assigned = store.stats.assignments;
+        assert!(store.delete(&[lit(1), lit(2)]));
+        assert_eq!(root(&mut store), Some(vec![lit(1), lit(2)]));
+        assert_eq!(store.stats.assignments, assigned, "it was derived again");
+        assert!(store.delete(&[lit(-1), lit(2)]));
+        assert_eq!(root(&mut store), Some(vec![lit(1)]), "2 follows no more");
+    }
+
+    /// What a solver does before it deletes a clause that forced a literal: it
+    /// writes the literal down as a clause of its own.
+    #[test]
+    fn a_unit_clause_takes_over_as_the_reason_for_its_literal() {
+        let mut store = store("p cnf 2 2\n1 0\n-1 2 0\n");
+        assert_eq!(root(&mut store), Some(vec![lit(1), lit(2)]));
+        let assigned = store.stats.assignments;
+        assert_eq!(store.add(&[lit(2)]), Some(3));
+        assert!(store.delete(&[lit(-1), lit(2)]));
+        assert_eq!(root(&mut store), Some(vec![lit(1), lit(2)]));
+        assert_eq!(store.stats.assignments, assigned, "it was derived again");
+        assert!(store.delete(&[lit(2)]));
+        assert_eq!(root(&mut store), Some(vec![lit(1)]), "2 follows no more");
+    }
+
+    /// The control for the whole of the root trail: after any sequence of
+    /// additions and deletions it is what a plain fixpoint over a plain list of
+    /// the live clauses finds, no more and no less.
+    #[test]
+    fn the_root_trail_is_what_the_live_clauses_imply_after_any_history() {
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let mut below = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 20) % n
+        };
+        let (mut conflicts, mut kept, mut shrunk) = (0, 0, 0);
+        for round in 0..3_000 {
+            let mut store = forced("p cnf 1 0\n");
+            store.max_dead_arena_lits = if round % 2 == 0 { 0 } else { 1024 };
+            let mut live: Vec<Vec<Lit>> = Vec::new();
+            let mut before = 0;
+            for _ in 0..40 {
+                if below(5) < 2 && !live.is_empty() {
+                    let at = usize::try_from(below(live.len() as u64)).unwrap();
+                    assert!(store.delete(&live.swap_remove(at)));
+                } else {
+                    let clause: Vec<Lit> = (0..=below(3))
+                        .map(|_| {
+                            let var = i32::try_from(below(9)).unwrap() + 1;
+                            lit(if below(2) == 0 { var } else { -var })
+                        })
+                        .collect();
+                    assert!(store.add(&clause).is_some());
+                    live.push(clause);
+                }
+
+                let mut truth: Vec<Lit> = Vec::new();
+                let mut conflict = false;
+                let mut changed = true;
+                while changed && !conflict {
+                    changed = false;
+                    for clause in &live {
+                        if clause.iter().any(|l| truth.contains(l)) {
+                            continue;
+                        }
+                        let mut open = clause.clone();
+                        open.retain(|l| !truth.contains(&l.negate()));
+                        open.dedup();
+                        match open.as_slice() {
+                            [] => conflict = true,
+                            [one, rest @ ..] if rest.iter().all(|l| l == one) => {
+                                truth.push(*one);
+                                changed = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                truth.sort_unstable();
+                let expected = if conflict { None } else { Some(truth) };
+                let found = root(&mut store);
+                assert_eq!(found, expected, "round {round}, clauses {live:?}");
+                match found {
+                    None => conflicts += 1,
+                    Some(trail) if trail.len() < before => {
+                        shrunk += 1;
+                        before = trail.len();
+                    }
+                    Some(trail) => {
+                        kept += usize::from(!trail.is_empty());
+                        before = trail.len();
+                    }
+                }
+            }
+        }
         assert!(
-            !store.propagate_from_scratch(),
-            "the deletion was not honoured"
+            conflicts > 5_000 && kept > 5_000 && shrunk > 5_000,
+            "the histories stopped reaching a case: {conflicts} {kept} {shrunk}"
         );
     }
 
@@ -1029,7 +1242,7 @@ mod tests {
                     lit(next_var.saturating_add(2)),
                 ];
                 next_var = next_var.saturating_add(3);
-                let id = store.add(&body);
+                let id = store.add(&body).expect("room");
                 added.push((id, body));
             }
             for (step, (id, body)) in added.into_iter().enumerate() {
