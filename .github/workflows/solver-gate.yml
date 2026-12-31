@@ -26,8 +26,13 @@ jobs:
         run: |
           git worktree add -q ../n origin/main && cd ../n
           sed -i 's/let start = u32::try_from(self.lits.len()).unwrap_or(u32::MAX);/let start = u32::try_from(self.lits.len()).unwrap_or(u32::MAX).min(63);/' src/drat/store.rs
+          python3 - <<'X'
+          p='tests/oracle.rs'; t=open(p).read()
+          t=t.replace('assert_eq!(found, expected, "DRAT, arena floor {dead_arena}\\n{case}");','assert!(found != 0 || expected == 0, "FALSE VERIFIED, random proof {verified}+{rejected}\\n{case}");')
+          open(p,'w').write(t)
+          X
           git diff --stat
-          cargo test -q --test oracle 2>&1 | tail -40 || true
+          cargo test -q --test oracle 2>&1 | grep -A60 "FALSE VERIFIED" || true
       - name: measure
         run: |
           for rev in origin/main $(git rev-list --reverse origin/main..HEAD -- src); do

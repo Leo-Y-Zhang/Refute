@@ -72,9 +72,10 @@ def prime(value, bits):
 FORMULAS = {
     "vdw_3_9": lambda: van_der_waerden(3, 9, 77),
     "vdw_3_10": lambda: van_der_waerden(3, 10, 97),
+    "vdw_3_11": lambda: van_der_waerden(3, 11, 114),
     "random_200": lambda: random_3sat(200, 920, 11),
-    "prime_32749": lambda: prime(32749, 15),
-    "prime_131071": lambda: prime(131071, 17),
+    "prime_1048573": lambda: prime(1048573, 20),
+    "prime_16777213": lambda: prime(16777213, 24),
 }
 
 if __name__ == "__main__":
